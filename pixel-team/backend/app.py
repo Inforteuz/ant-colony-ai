@@ -54,7 +54,7 @@ class LimitsInput(BaseModel):
     paid_calls_enabled: bool = True
     monthly_call_limit: int = Field(default=100, ge=1, le=10000)
     monthly_token_limit: int = Field(default=250000, ge=1000, le=10000000)
-    max_output_tokens: int = Field(default=1024, ge=64, le=4096)
+    max_output_tokens: int = Field(default=512, ge=64, le=4096)
 
 
 def create_app(data_dir=None, password_hash=None, llm_transport=None):
@@ -77,7 +77,7 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
         finally:
             await runtime.stop()
 
-    app = FastAPI(title="Pixel Team", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Pixel Team", version="0.3.0", lifespan=lifespan)
     app.state.db = db
     app.include_router(auth_router(settings, auth, ROOT / "web/dist"))
     app.add_middleware(OwnerAccessMiddleware, settings=settings, store=auth)
@@ -104,7 +104,17 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
         with os.fdopen(fd, "wb") as stream:
             stream.write(Fernet.generate_key())
     provider_cipher = Fernet(key_file.read_bytes())
-    runtime = TextRuntime(db, provider_cipher, llm_transport)
+    runtime = TextRuntime(
+        db,
+        provider_cipher,
+        llm_transport,
+        deployment={
+            "environment": os.getenv("APP_ENV", "development"),
+            "public_url": settings.public_url,
+            "server_host": os.getenv("PIXEL_SERVER_HOST", ""),
+            "server_ip": os.getenv("PIXEL_SERVER_IP", ""),
+        },
+    )
     app.state.runtime = runtime
     app.router.routes[:] = [
         route
@@ -146,7 +156,8 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
             },
             "usage": runtime.usage(),
             "limits": runtime.limits(),
-            "version": "0.2.0",
+            "runtime": runtime.deployment_info(),
+            "version": "0.3.0",
         }
 
     @app.post("/api/projects", status_code=201)

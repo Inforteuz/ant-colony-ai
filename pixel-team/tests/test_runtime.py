@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.llm_runtime import clean_response_text
 from backend.security import hash_password
 
 PASSWORD = "runtime-test-password-93812"
@@ -79,7 +80,11 @@ def test_actual_role_reply_and_measured_usage(tmp_path, password_hash):
             client, lambda s: any(m["sender"] == "qa" for m in s["messages"])
         )
         assert data["messages"][-1]["text"] == "Sinov javobi"
-        assert "QA Engineer" in calls[0]["messages"][0]["content"]
+        system = calls[0]["messages"][0]["content"]
+        assert "QA Engineer" in system
+        assert "Respond in final form only" in system
+        assert "Public URL: http://127.0.0.1:8090" in system
+        assert calls[0]["max_tokens"] == 512
         assert data["usage"]["calls"] == 1 and data["usage"]["tokens"] == 20
         assert data["usage"]["cost"] is None
         assert data["jobs"][0]["status"] == "done"
@@ -168,6 +173,34 @@ def test_provider_failure_is_not_retried_or_leaked(tmp_path, password_hash):
         assert len(calls) == 1
         assert "private-upstream-body-do-not-leak" not in json.dumps(data)
         assert data["jobs"][0]["error_code"] == "http_429"
+
+
+def test_common_reasoning_wrappers_are_not_saved_as_chat():
+    raw = (
+        "<thinking>private chain</thinking>\n"
+        "Thinking Process:\nprivate deliberation\n"
+        "Final Answer:\n**Aniq javob**"
+    )
+    assert clean_response_text(raw) == "**Aniq javob**"
+
+
+def test_reasoning_without_final_answer_is_rejected(tmp_path, password_hash):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "<thinking>only</thinking>"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    with running(tmp_path, password_hash, handler) as (client, app):
+        client.post("/api/messages", json={"project_id": "default", "text": "Hello"})
+        data = wait_for(
+            client, lambda s: any(j["status"] == "failed" for j in s["jobs"])
+        )
+        assert data["jobs"][0]["error_code"] == "reasoning_only_response"
+        assert not any(message["sender"] == "supervisor" for message in data["messages"])
 
 
 def test_task_proposal_goes_to_review_never_claimed_done(tmp_path, password_hash):

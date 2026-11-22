@@ -63,7 +63,7 @@ Normal text goes to Supervisor. Tasks produce reviewable proposals and go to
 `review`; they do not execute code or become falsely marked completed.
 
 Every paid turn reserves a conservative token bound atomically before request.
-Default monthly limits: 100 requests, 250,000 reserved/measured tokens, 1,024
+Default monthly limits: 100 requests, 250,000 reserved/measured tokens, 512
 output tokens per turn. Limits and new-call enablement are editable by the owner.
 The period is the current calendar month in Asia/Tashkent. Currency cost stays
 unknown rather than using unverified prices. In-flight billing may occur on
@@ -71,6 +71,10 @@ cancellation/network loss; uncertain usage retains its conservative reservation.
 
 Interrupted running turns become paused after restart. They are not replayed.
 Provider errors are recorded as sanitized codes without response bodies or keys.
+Responses are prompted to be concise and final-only; common reasoning wrappers are
+discarded before persistence, and agent Markdown renders without raw HTML. Each
+prompt includes the configured public URL, environment and server host/IP facts,
+while the text-only boundary remains unchanged.
 Task retry is an explicit authenticated/CSRF-protected operation; chat retries
 require a new owner message. Budget-paused jobs never trigger endless request loops.
 

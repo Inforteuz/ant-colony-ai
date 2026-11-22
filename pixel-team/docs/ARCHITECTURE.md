@@ -13,6 +13,8 @@ notes describe historical investigation only.
 - `web/src/api.ts`: typed request boundary, session expiry and CSRF propagation.
 - `backend/app.py`: typed API requests and transaction boundaries, no shell tools.
 - `backend/db.py`: versioned additive SQLite migration, project-isolated persistence.
+- `backend/llm_runtime.py`: final-answer-only DeepSeek turns, bounded output, runtime
+  location facts and common reasoning-wrapper filtering.
 - `backend/security.py`: previously authored single-owner security module adapted
   to this app, with a separate cookie and independent auth database.
 - `run.py`: private first-run bootstrap and loopback server entrypoint.
@@ -20,6 +22,7 @@ notes describe historical investigation only.
 The frontend draws logical agent identities from real persisted configuration.
 It does not infer activity from animation. Integrations explicitly report
 unconfigured/pending, and no canned agent conversation is inserted into chat.
+Agent-authored GFM Markdown is rendered without raw HTML; owner text remains literal.
 Owner data appears only after API authentication. The HTML/JS/CSS application shell
 is public so the React login can load; those assets contain no private state.
 

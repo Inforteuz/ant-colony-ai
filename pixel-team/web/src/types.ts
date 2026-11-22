@@ -51,6 +51,12 @@ export type Studio = {
     monthly_token_limit: number;
     max_output_tokens: number;
   };
+  runtime: {
+    environment: string;
+    public_url: string;
+    server_host: string;
+    server_ip: string;
+  };
   jobs: {
     id: string;
     agent_id: string;

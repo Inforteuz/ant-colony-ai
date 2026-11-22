@@ -1,8 +1,9 @@
 # Pixel Team
 
-Version 0.2 adds a wider, pannable office and bounded DeepSeek text execution.
-Deployment target: **https://tasksflow.uz**. See `docs/OPERATIONS.md` for service,
-backup and rollback details.
+Version 0.3 adds concise final-answer prompting, safe GitHub-Flavored Markdown
+rendering, and explicit runtime-location context for every agent. It is deployed at
+**https://tasksflow.uz**. See `docs/OPERATIONS.md` for service, backup and rollback
+details.
 
 An independent local web studio inspired by the top-down pixel office in
 [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). This application
@@ -52,6 +53,10 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
   throttling and sanitized audit events. No command execution or deployment API.
 - DeepSeek configuration stored encrypted, using a private local key. Configuration
   save does not test credentials, contact the provider or start paid requests.
+- Agent answers use rendered GFM Markdown and explicit no-chain-of-thought,
+  concise-response rules. Reasoning wrappers are discarded before persistence.
+- Agents receive the configured public URL, environment, server host/IP and a strict
+  text-only capability boundary. They still cannot inspect or operate that server.
 - Responsive layout with a mobile chat drawer and agent details.
 
 ## What is intentionally still pending
@@ -93,7 +98,8 @@ an immutable release. Preserve both SQLite databases, their WAL state via a
 consistent backup, and `provider.key`. The encryption key must be protected
 separately from exported database backups. The startup script binds only loopback.
 
-This slice has not been deployed. Before exposing a domain, finish the execution
-and transport gates, dedicated unprivileged service identity, budget reservation,
-HTTPS proxy/body limits, security scanning, backup/restore, retention and rollback.
-The login and encrypted configuration are necessary access controls, not a sandbox.
+The current slice is deployed behind HTTPS as a dedicated unprivileged systemd
+service with bounded memory/CPU, encrypted provider configuration, backup/restore
+and rollback. The login and configuration encryption remain access controls, not a
+sandbox. Telegram, external code execution, GitHub automation and production deploy
+actions are still deliberately unimplemented.

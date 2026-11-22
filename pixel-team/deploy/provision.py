@@ -32,6 +32,8 @@ values = {
     "APP_PUBLIC_URL": "https://tasksflow.uz",
     "APP_ENV": "production",
     "PIXEL_DATA_DIR": str(data),
+    "PIXEL_SERVER_HOST": old.get("PIXEL_SERVER_HOST") or "mail.smartface.uz",
+    "PIXEL_SERVER_IP": old.get("PIXEL_SERVER_IP") or "46.224.219.146",
 }
 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as stream:
@@ -60,7 +62,7 @@ if app.state.db.setting("limits") is None:
             "paid_calls_enabled": True,
             "monthly_call_limit": 100,
             "monthly_token_limit": 250000,
-            "max_output_tokens": 1024,
+            "max_output_tokens": 512,
         },
     )
 for path in [data, *data.rglob("*")]:

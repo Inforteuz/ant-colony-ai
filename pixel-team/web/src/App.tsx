@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode, FormEvent } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   Armchair,
   ArrowUp,
@@ -72,6 +74,16 @@ function PixelMark() {
       <path d="M5 5h18v15h-4v-4h-3v7h-4v-7H9v4H5z" />
       <path d="M8 9h4v4H8zm8 0h4v4h-4z" fill="#17241b" />
     </svg>
+  );
+}
+function MessageText({ text, markdown }: { text: string; markdown: boolean }) {
+  if (!markdown) return <p className="message-plain">{text}</p>;
+  return (
+    <div className="message-markdown">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+        {text}
+      </ReactMarkdown>
+    </div>
   );
 }
 function IconButton({
@@ -933,7 +945,7 @@ export default function App() {
                               {speaker && <span className="ai-chip">AI</span>}
                               <time>{now(m.created_at)}</time>
                             </header>
-                            <p>{m.text}</p>
+                            <MessageText text={m.text} markdown={Boolean(speaker)} />
                           </div>
                         </div>
                       );
@@ -989,6 +1001,15 @@ export default function App() {
                   <div>
                     <strong>Sizning shaxsiy jamoangiz</strong>
                     <p>Chat va vazifalar faqat siz uchun.</p>
+                    {data.runtime?.public_url && (
+                      <p>
+                        {data.runtime.environment.toUpperCase()} ·{" "}
+                        {data.runtime.public_url.replace(/^https?:\/\//, "")}
+                        {data.runtime.server_ip
+                          ? ` · ${data.runtime.server_ip}`
+                          : ""}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
