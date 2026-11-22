@@ -436,7 +436,10 @@ export default function App() {
           <div className="topbar-right">
             <span className="local-badge">
               <span />
-              LOCAL
+              {window.location.hostname === "127.0.0.1" ||
+              window.location.hostname === "localhost"
+                ? "LOCAL"
+                : "PRIVATE"}
             </span>
             <span className="clock">
               {clock.toLocaleTimeString("en-GB", {
@@ -570,8 +573,8 @@ export default function App() {
                       />
                       <div className="scene-foot">
                         <span>
-                          <Coffee size={12} /> Hech qayerga shoshilmaymiz. Puxta
-                          qilamiz.
+                          <Coffee size={12} /> Ofisni surib ko‘ring. Zoom bilan
+                          yaqinlashtiring.
                         </span>
                         <span>AGENTNI TANLASH UCHUN BOSING</span>
                       </div>
