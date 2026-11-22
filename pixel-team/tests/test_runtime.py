@@ -253,3 +253,47 @@ def test_interrupted_job_is_paused_not_replayed(tmp_path, password_hash):
             and data["jobs"][0]["error_code"] == "interrupted"
         )
         assert data["usage"]["reserved_and_measured_tokens"] == 2000
+
+
+@pytest.mark.parametrize("kind", ["message", "task"])
+def test_colleague_history_cannot_impersonate_assigned_agent(
+    tmp_path, password_hash, kind
+):
+    app = create_app(tmp_path, password_hash)
+    db = app.state.db
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO messages VALUES (?,?,?,?,?)",
+            ("qa-context", "default", "qa", "UNRELATED_QA_DIRECTIVE", time.time()),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "task",
+                "default",
+                "Actual task",
+                "Actual task requirements",
+                "developer",
+                "new",
+                time.time(),
+                time.time(),
+            ),
+        )
+    _, messages = app.state.runtime.context(
+        {
+            "agent_id": "developer",
+            "project_id": "default",
+            "source_kind": kind,
+            "reference_id": "task",
+            "created_at": time.time() + 1,
+        }
+    )
+    assert not any(
+        m["role"] == "assistant" and "UNRELATED_QA_DIRECTIVE" in m["content"]
+        for m in messages
+    )
+    if kind == "task":
+        assert "UNRELATED_QA_DIRECTIVE" not in json.dumps(messages)
+        assert "Actual task requirements" in messages[-1]["content"]
+    else:
+        assert any("Context from colleague qa" in m["content"] for m in messages)
