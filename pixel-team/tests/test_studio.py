@@ -32,7 +32,11 @@ def test_five_distinct_roles_and_real_empty_state(studio):
         "security",
     ]
     assert data["tasks"] == [] and data["messages"] == []
-    assert data["usage"] == {"calls": 0, "tokens": 0, "cost": None}
+    assert (
+        data["usage"]["calls"] == 0
+        and data["usage"]["tokens"] == 0
+        and data["usage"]["cost"] is None
+    )
     assert data["integrations"]["executor"] is False
 
 

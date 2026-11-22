@@ -1,19 +1,22 @@
 """Pixel Team API. No imports, runtime state or tooling from Ant Colony."""
 
 import os
+import re
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
+from .llm_runtime import TextRuntime, DEFAULT_LIMITS
 from .security import AuthStore, OwnerAccessMiddleware, SecuritySettings, auth_router
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,7 +50,14 @@ class ProviderInput(BaseModel):
     model: str = Field(min_length=1, max_length=160)
 
 
-def create_app(data_dir=None, password_hash=None):
+class LimitsInput(BaseModel):
+    paid_calls_enabled: bool = True
+    monthly_call_limit: int = Field(default=100, ge=1, le=10000)
+    monthly_token_limit: int = Field(default=250000, ge=1000, le=10000000)
+    max_output_tokens: int = Field(default=1024, ge=64, le=4096)
+
+
+def create_app(data_dir=None, password_hash=None, llm_transport=None):
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
     db = Database(data / "team.sqlite3")
     auth = AuthStore(data / "auth.sqlite3")
@@ -58,7 +68,16 @@ def create_app(data_dir=None, password_hash=None):
         public_url=os.getenv("APP_PUBLIC_URL", "http://127.0.0.1:8090"),
         production=os.getenv("APP_ENV", "development") == "production",
     )
-    app = FastAPI(title="Pixel Team", version="0.1.0")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        await runtime.start()
+        try:
+            yield
+        finally:
+            await runtime.stop()
+
+    app = FastAPI(title="Pixel Team", version="0.2.0", lifespan=lifespan)
     app.state.db = db
     app.include_router(auth_router(settings, auth, ROOT / "web/dist"))
     app.add_middleware(OwnerAccessMiddleware, settings=settings, store=auth)
@@ -85,6 +104,31 @@ def create_app(data_dir=None, password_hash=None):
         with os.fdopen(fd, "wb") as stream:
             stream.write(Fernet.generate_key())
     provider_cipher = Fernet(key_file.read_bytes())
+    runtime = TextRuntime(db, provider_cipher, llm_transport)
+    app.state.runtime = runtime
+    app.router.routes[:] = [
+        route
+        for route in app.router.routes
+        if getattr(route, "path", None) != "/health/ready"
+    ]
+
+    @app.get("/health/ready")
+    def ready():
+        try:
+            with db.connect() as conn:
+                conn.execute("SELECT 1 FROM jobs LIMIT 1")
+            with auth.connect() as conn:
+                conn.execute("SELECT 1 FROM auth_sessions LIMIT 1")
+            healthy = (
+                bool(settings.password_hash)
+                and runtime.worker is not None
+                and not runtime.worker.done()
+            )
+        except Exception:
+            healthy = False
+        return JSONResponse(
+            {"status": "ready" if healthy else "not_ready"}, 200 if healthy else 503
+        )
 
     @app.get("/api/studio")
     def studio(project_id: str = "default"):
@@ -98,10 +142,11 @@ def create_app(data_dir=None, password_hash=None):
                 "model": provider.get("model", ""),
                 "telegram": False,
                 "github": False,
-                "executor": False,
+                "executor": runtime.enabled(),
             },
-            "usage": {"calls": 0, "tokens": 0, "cost": None},
-            "version": "0.1.0",
+            "usage": runtime.usage(),
+            "limits": runtime.limits(),
+            "version": "0.2.0",
         }
 
     @app.post("/api/projects", status_code=201)
@@ -125,8 +170,15 @@ def create_app(data_dir=None, password_hash=None):
         text = payload.text.strip()
         if not text:
             raise HTTPException(422, "Xabar bo‘sh bo‘lishi mumkin emas")
+        mention = re.match(r"^@(supervisor|developer|qa|devops|security)\b", text, re.I)
+        agent_id = mention.group(1).lower() if mention else "supervisor"
         message_id = db.id()
         with db.connect() as conn:
+            agent = conn.execute(
+                "SELECT enabled FROM agents WHERE id=?", (agent_id,)
+            ).fetchone()
+            if not agent["enabled"]:
+                raise HTTPException(409, "Bu agent pauzada. Avval agentni yoqing.")
             conn.execute(
                 "INSERT INTO messages VALUES (?,?,?,?,?)",
                 (message_id, payload.project_id, "owner", text, time.time()),
@@ -137,7 +189,15 @@ def create_app(data_dir=None, password_hash=None):
                 "Jamoa chatiga yangi xabar yozildi.",
                 payload.project_id,
             )
-        return {"id": message_id, "saved": True, "execution_started": False}
+            queued = runtime.queue(
+                conn, payload.project_id, agent_id, "message", message_id
+            )
+        return {
+            "id": message_id,
+            "saved": True,
+            "execution_started": False,
+            "queued": queued,
+        }
 
     @app.post("/api/tasks", status_code=201)
     def task(payload: TaskInput):
@@ -173,10 +233,18 @@ def create_app(data_dir=None, password_hash=None):
                 f"“{title}” navbatga qo‘shildi.",
                 payload.project_id,
             )
-        return {"id": task_id, "status": "new", "execution_started": False}
+            queued = runtime.queue(
+                conn, payload.project_id, payload.agent_id, "task", task_id
+            )
+        return {
+            "id": task_id,
+            "status": "new",
+            "execution_started": False,
+            "queued": queued,
+        }
 
     @app.post("/api/tasks/{task_id}/cancel")
-    def cancel_task(task_id: str):
+    async def cancel_task(task_id: str):
         with db.connect() as conn:
             task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not task:
@@ -193,7 +261,43 @@ def create_app(data_dir=None, password_hash=None):
                 f"“{task['title']}” bekor qilindi.",
                 task["project_id"],
             )
+        runtime.cancel_task(task_id)
         return {"status": "cancelled"}
+
+    @app.post("/api/limits")
+    def update_limits(payload: LimitsInput):
+        db.save_setting("limits", payload.model_dump())
+        with db.connect() as conn:
+            db.event(conn, "limits_updated", "AI chaqiruv limitlari yangilandi.")
+            if payload.paid_calls_enabled:
+                conn.execute(
+                    "UPDATE jobs SET status='queued',error_code=NULL,updated_at=? WHERE status='paused' AND error_code='calls_paused'",
+                    (time.time(),),
+                )
+        return {"saved": True}
+
+    @app.post("/api/tasks/{task_id}/run")
+    def retry_task(task_id: str):
+        if not runtime.enabled():
+            raise HTTPException(
+                409, "AI provayderi ulanmagan yoki chaqiruvlar to‘xtatilgan"
+            )
+        with db.connect() as conn:
+            task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not task:
+                raise HTTPException(404, "Vazifa topilmadi")
+            if task["status"] not in ("new", "paused", "error"):
+                raise HTTPException(409, "Bu vazifani hozir qayta boshlash mumkin emas")
+            runtime.queue(conn, task["project_id"], task["agent_id"], "task", task_id)
+            conn.execute(
+                "UPDATE jobs SET status='queued',error_code=NULL,updated_at=? WHERE source_kind='task' AND reference_id=? AND status IN ('paused','failed')",
+                (time.time(), task_id),
+            )
+            conn.execute(
+                "UPDATE tasks SET status='new',updated_at=? WHERE id=?",
+                (time.time(), task_id),
+            )
+        return {"queued": True}
 
     @app.patch("/api/agents/{agent_id}")
     def update_agent(agent_id: str, payload: AgentInput):

@@ -1,5 +1,9 @@
 # Pixel Team
 
+Version 0.2 adds a wider, pannable office and bounded DeepSeek text execution.
+Deployment target: **https://tasksflow.uz**. See `docs/OPERATIONS.md` for service,
+backup and rollback details.
+
 An independent local web studio inspired by the top-down pixel office in
 [Pixel Agents](https://github.com/pixel-agents-hq/pixel-agents). This application
 does not import Ant Colony code, UI, runtime data, tools or provider drivers.
@@ -52,12 +56,15 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
 
 ## What is intentionally still pending
 
-This is the new **UI and durable state foundation**, not the completed MVP.
-No LLM executor, agent conversation loop, Telegram transport, ZIP ingestion,
-GitHub actions/PR integration, cost metering or deployment exists in this app yet.
-Tasks stay queued; chat saves owner messages without fabricating AI replies.
-Usage remains zero because no paid requests can run. Pixel walking is ambient
-animation, not evidence that work is executing.
+This is an API text assistant and durable-state foundation, not the completed MVP.
+DeepSeek chat can address any of the five roles. Tasks generate reviewable proposals,
+not actual code execution. Measured tokens and conservative reservations enforce
+monthly call/token limits. Currency prices are not guessed. There are no automatic
+paid retries. The owner can stop new paid calls from Settings.
+
+Telegram transport, ZIP ingestion, filesystem/CLI executors, autonomous peer
+conversations and GitHub PR/CI integration remain pending. Pixel walking is ambient
+animation; working state reflects actual API turns.
 
 The old application remains in the parent directory as reference/history. Its
 integration features are not silently used or represented as implemented here.

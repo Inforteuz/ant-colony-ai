@@ -7,6 +7,7 @@ export type Agent = {
   model: string;
   persona: string;
   enabled: number;
+  status: "idle" | "working" | "paused";
 };
 export type Task = {
   id: string;
@@ -44,5 +45,17 @@ export type Studio = {
     executor: boolean;
   };
   usage: { calls: number; tokens: number; cost: number | null };
+  limits: {
+    paid_calls_enabled: boolean;
+    monthly_call_limit: number;
+    monthly_token_limit: number;
+    max_output_tokens: number;
+  };
+  jobs: {
+    id: string;
+    agent_id: string;
+    status: string;
+    error_code: string | null;
+  }[];
   version: string;
 };

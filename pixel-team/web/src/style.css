@@ -2371,3 +2371,95 @@ button:hover:not(:disabled) {
     transition: none !important;
   }
 }
+/* Spacious, navigable campus. The world can be explored instead of shrinking it. */
+.office-stage {
+  height: clamp(480px, calc(100dvh - 250px), 800px);
+  aspect-ratio: auto;
+  min-height: 400px;
+}
+.office-canvas {
+  touch-action: none;
+  cursor: grab;
+}
+.mobile-chat-toggle {
+  display: flex;
+  border: 1px solid #35443f;
+  background: #202c29;
+  border-radius: 6px;
+  padding: 7px;
+}
+.chat-collapsed .chat-panel {
+  display: none;
+}
+.task-filters {
+  flex-wrap: wrap;
+}
+.is-working {
+  border-color: #88ad78;
+}
+.is-working .agent-status {
+  color: #c0e5a5;
+}
+.is-working .agent-status > span {
+  background: #bee7a7;
+}
+.agent-message .message-avatar {
+  height: 34px;
+  width: 30px;
+  overflow: hidden;
+  align-items: flex-end;
+}
+.ai-chip {
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #a6c69a;
+  background: #2a392d;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+.message p {
+  font-size: 13px;
+}
+.typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #afc69f;
+  font-size: 12px;
+  padding: 15px 3px;
+}
+.limits-card {
+  margin-top: 22px;
+}
+.limits-card .toggle-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.limits-card .toggle-label input {
+  width: auto;
+}
+.limits-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.main-content:has(.office-panel) .page-heading h1 {
+  font-size: 23px;
+}
+@media (max-width: 600px) {
+  .office-stage {
+    height: 510px;
+    min-height: 400px;
+  }
+  .limits-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .main-content:has(.office-panel) .page-heading h1 {
+    font-size: 22px;
+  }
+  .mobile-chat-toggle {
+    padding: 5px;
+  }
+}

@@ -45,6 +45,20 @@ const icons: Record<string, typeof Code2> = {
   devops: Terminal,
   security: ShieldCheck,
 };
+const agentStatus = (a: Agent) =>
+  !a.enabled
+    ? "Pauzada"
+    : a.status === "working"
+      ? "Javob tayyorlamoqda"
+      : "Kutmoqda";
+const taskStatus: Record<string, string> = {
+  new: "Navbatda",
+  running: "Bajarilmoqda",
+  review: "Ko‘rib chiqish",
+  paused: "Pauzada",
+  error: "Xatolik",
+  cancelled: "Bekor qilingan",
+};
 type View = "office" | "team" | "tasks" | "settings";
 function PixelMark() {
   return (
@@ -225,7 +239,7 @@ export default function App() {
     [draft, setDraft] = useState(""),
     [sending, setSending] = useState(false);
   const [taskFilter, setTaskFilter] = useState("all"),
-    [chatOpen, setChatOpen] = useState(false);
+    [chatOpen, setChatOpen] = useState(() => window.innerWidth > 900);
   const chatEnd = useRef<HTMLDivElement>(null),
     officeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -329,7 +343,9 @@ export default function App() {
     }
   };
   return (
-    <div className={`app-shell ${chatOpen ? "mobile-chat-open" : ""}`}>
+    <div
+      className={`app-shell ${chatOpen ? "mobile-chat-open" : "chat-collapsed"}`}
+    >
       <aside className="rail">
         <button
           className="brand-button"
@@ -463,11 +479,11 @@ export default function App() {
                     <div>
                       <div className="eyebrow">YOUR LITTLE BIG TEAM</div>
                       <h1>
-                        Yaxshi ishlar shu yerdan boshlanadi<span>.</span>
+                        Jamoangiz uchun keng ofis<span>.</span>
                       </h1>
                       <p>
-                        Besh mutaxassis. Bitta jamoa. Sizning keyingi katta
-                        g‘oyangiz.
+                        Besh ish stansiyasi, uchrashuv xonasi va dam olish
+                        zonasi.
                       </p>
                     </div>
                     <button
@@ -508,7 +524,7 @@ export default function App() {
                         <span className="divider-v" />
                         <IconButton
                           label="Kichraytirish"
-                          onClick={() => setZoom(Math.max(0.75, zoom - 0.25))}
+                          onClick={() => setZoom(Math.max(0.4, zoom - 0.2))}
                         >
                           <Minus size={15} />
                         </IconButton>
@@ -517,7 +533,7 @@ export default function App() {
                         </span>
                         <IconButton
                           label="Kattalashtirish"
-                          onClick={() => setZoom(Math.min(1.75, zoom + 0.25))}
+                          onClick={() => setZoom(Math.min(2.8, zoom + 0.2))}
                         >
                           <Plus size={15} />
                         </IconButton>
@@ -563,7 +579,11 @@ export default function App() {
                     <footer className="office-footer">
                       <span>
                         <span className="idle-dot" />{" "}
-                        {paused ? "Animatsiya pauzada" : "Jamoa kutmoqda"}
+                        {paused
+                          ? "Animatsiya pauzada"
+                          : data.agents.some((a) => a.status === "working")
+                            ? "Agent javob tayyorlamoqda"
+                            : "Jamoa kutmoqda"}
                       </span>
                       <span>
                         Har bir piksel ortida bir g‘oya bor<small>✦</small>
@@ -614,7 +634,9 @@ export default function App() {
                           <div className="task-mini" key={t.id}>
                             <span className="task-outline" />
                             <span>{t.title}</span>
-                            <span className="tag">Navbatda</span>
+                            <span className="tag">
+                              {taskStatus[t.status] || t.status}
+                            </span>
                             <span className="secondary">
                               {
                                 data.agents.find((a) => a.id === t.agent_id)
@@ -680,8 +702,7 @@ export default function App() {
                           <span style={{ color: a.color }}>{a.role}</span>
                           <p>{a.description}</p>
                           <div className="profile-meta">
-                            <span className="idle-dot" />{" "}
-                            {a.enabled ? "Kutmoqda" : "Pauzada"}
+                            <span className="idle-dot" /> {agentStatus(a)}
                             <span>{a.model || "Model tanlanmagan"}</span>
                           </div>
                         </div>
@@ -714,6 +735,10 @@ export default function App() {
                     {[
                       ["all", "Barchasi"],
                       ["new", "Navbatda"],
+                      ["running", "Bajarilmoqda"],
+                      ["review", "Ko‘rib chiqish"],
+                      ["paused", "Pauzada"],
+                      ["error", "Xatolik"],
                       ["cancelled", "Bekor qilingan"],
                     ].map(([id, label]) => (
                       <button
@@ -758,9 +783,7 @@ export default function App() {
                           <span
                             className={`tag ${t.status === "cancelled" ? "muted" : ""}`}
                           >
-                            {t.status === "cancelled"
-                              ? "Bekor qilingan"
-                              : "Navbatda"}
+                            {taskStatus[t.status] || t.status}
                           </span>
                           {t.status !== "cancelled" ? (
                             <IconButton
@@ -793,8 +816,9 @@ export default function App() {
                   </div>
                   <div className="inline-note">
                     <CircleHelp size={16} />
-                    Vazifalar saqlanadi. AI ijrosi hali yoqilmagan; agentlar
-                    hozircha ish boshlamaydi.
+                    {data.integrations.executor
+                      ? "Agentlar taklif va kod namunalarini tayyorlaydi. Kodni bajarish, test va deploy avtomatik yoqilmagan."
+                      : "AI chaqiruvlari to‘xtatilgan yoki provayder ulanmagan. Vazifalar saqlanadi."}
                   </div>
                 </>
               )}
@@ -874,26 +898,59 @@ export default function App() {
                     {data.messages.length > 0 && (
                       <div className="chat-date">SUHBAT</div>
                     )}
-                    {data.messages.map((m) => (
-                      <div className="message" key={m.id}>
-                        <div className="message-avatar">S</div>
-                        <div>
-                          <header>
-                            <strong>Siz</strong>
-                            <time>{now(m.created_at)}</time>
-                          </header>
-                          <p>{m.text}</p>
+                    {data.messages.map((m) => {
+                      const speaker = data.agents.find(
+                        (a) => a.id === m.sender,
+                      );
+                      return (
+                        <div
+                          className={`message ${speaker ? "agent-message" : ""}`}
+                          key={m.id}
+                        >
+                          <div
+                            className="message-avatar"
+                            style={
+                              speaker
+                                ? {
+                                    background: speaker.color + "20",
+                                    borderColor: speaker.color + "60",
+                                  }
+                                : undefined
+                            }
+                          >
+                            {speaker ? (
+                              <Avatar agent={speaker} size={24} />
+                            ) : (
+                              "S"
+                            )}
+                          </div>
+                          <div>
+                            <header>
+                              <strong>{speaker?.name || "Siz"}</strong>
+                              {speaker && <span className="ai-chip">AI</span>}
+                              <time>{now(m.created_at)}</time>
+                            </header>
+                            <p>{m.text}</p>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                     <div className="chat-system-note">
                       <span className="idle-dot" />
                       <span>
-                        AI ijrosi hali yoqilmagan.
-                        <br />
-                        Xabarlaringiz shu yerda saqlanadi.
+                        {data.integrations.executor
+                          ? "DeepSeek ulangan. @developer, @qa yoki @security deb murojaat qiling. Javoblar umumiy chatda ko‘rinadi."
+                          : "AI chaqiruvlari o‘chirilgan yoki provayder ulanmagan. Xabarlaringiz saqlanadi."}
                       </span>
                     </div>
+                    {data.jobs.some(
+                      (j) => j.status === "queued" || j.status === "running",
+                    ) && (
+                      <div className="typing-indicator">
+                        <Loader2 className="spin" size={13} />
+                        Agent javob tayyorlamoqda…
+                      </div>
+                    )}
                     <div ref={chatEnd} />
                   </>
                 ) : (
@@ -968,7 +1025,7 @@ export default function App() {
               </form>
               <div className="chat-bottom">
                 <span className="saved-dot" />
-                Lokal tarix saqlanadi
+                Tarix saqlanadi · {data.usage.tokens.toLocaleString()} token
                 <ShieldCheck size={12} />
               </div>
             </aside>
@@ -1010,8 +1067,9 @@ export default function App() {
               ochiladi.
             </p>
             <p>
-              Chat, loyihalar va vazifalar saqlanadi. Besh Telegram bot, AI
-              ijrosi va GitHub integratsiyasi keyingi bosqichlarda ulanadi.
+              Chat, loyihalar va vazifalar saqlanadi. DeepSeek matnli javoblar
+              va vazifa takliflarini tayyorlaydi. Telegram, GitHub va kodni
+              bajarish alohida bosqichda ulanadi.
             </p>
             <p>
               Personajlarning yurishi ofis animatsiyasi; bajarilgan ish degani
@@ -1050,7 +1108,7 @@ function AgentCard({
   const Icon = icons[agent.id] || Code2;
   return (
     <button
-      className={`agent-card ${selected ? "chosen" : ""}`}
+      className={`agent-card ${selected ? "chosen" : ""} ${agent.status === "working" ? "is-working" : ""}`}
       style={{ "--agent-color": agent.color } as React.CSSProperties}
       onClick={onClick}
     >
@@ -1066,7 +1124,7 @@ function AgentCard({
       <small>{agent.role}</small>
       <span className="agent-status">
         <span />
-        {agent.enabled ? "Kutmoqda" : "Pauzada"}
+        {agentStatus(agent)}
       </span>
     </button>
   );
@@ -1231,7 +1289,8 @@ function TaskModal({
         </label>
         <div className="inline-note">
           <CircleHelp size={16} />
-          Vazifa navbatga saqlanadi. AI ijrosi hozircha yoqilmagan.
+          Vazifa navbatga saqlanadi. AI yoqilgan bo‘lsa, mas’ul agent taklif
+          tayyorlaydi. Kod avtomatik bajarilmaydi.
         </div>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
@@ -1387,11 +1446,12 @@ function Settings({
           </button>
         </form>
       </div>
+      <LimitsForm data={data} onSaved={onSaved} />
       <div className="integration-grid">
         {[
           ["Telegram", "5 ta bot va yagona guruh"],
           ["GitHub", "Branch, PR va CI natijalari"],
-          ["AI ijrosi", "Vazifalarni agentlar orqali bajarish"],
+          ["Kod ijrosi", "Cheklangan ish maydoni va bajariladigan testlar"],
         ].map(([title, description]) => (
           <div className="integration-card" key={title}>
             <h3>
@@ -1403,5 +1463,118 @@ function Settings({
         ))}
       </div>
     </>
+  );
+}
+
+function LimitsForm({
+  data,
+  onSaved,
+}: {
+  data: Studio;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [limits, setLimits] = useState(data.limits),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api("/api/limits", {
+        method: "POST",
+        body: JSON.stringify(limits),
+      });
+      await onSaved("AI limitlari yangilandi.");
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="settings-card limits-card">
+      <header>
+        <div>
+          <h2>AI chaqiruvlari va limitlar</h2>
+          <p>
+            Bu oy: {data.usage.calls} ta so‘rov ·{" "}
+            {data.usage.tokens.toLocaleString()} ta o‘lchangan token
+          </p>
+        </div>
+      </header>
+      <form onSubmit={save}>
+        <label className="toggle-label">
+          <input
+            type="checkbox"
+            checked={limits.paid_calls_enabled}
+            onChange={(e) =>
+              setLimits({ ...limits, paid_calls_enabled: e.target.checked })
+            }
+          />
+          Yangi pulli AI chaqiruvlariga ruxsat
+        </label>
+        <div className="limits-grid">
+          <label>
+            Oylik so‘rov limiti
+            <input
+              type="number"
+              required
+              min={1}
+              max={10000}
+              value={limits.monthly_call_limit}
+              onChange={(e) =>
+                setLimits({
+                  ...limits,
+                  monthly_call_limit: Number(e.target.value),
+                })
+              }
+            />
+          </label>
+          <label>
+            Oylik token limiti
+            <input
+              type="number"
+              required
+              min={1000}
+              max={10000000}
+              value={limits.monthly_token_limit}
+              onChange={(e) =>
+                setLimits({
+                  ...limits,
+                  monthly_token_limit: Number(e.target.value),
+                })
+              }
+            />
+          </label>
+          <label>
+            Bitta javob uchun token
+            <input
+              type="number"
+              required
+              min={64}
+              max={4096}
+              value={limits.max_output_tokens}
+              onChange={(e) =>
+                setLimits({
+                  ...limits,
+                  max_output_tokens: Number(e.target.value),
+                })
+              }
+            />
+          </label>
+        </div>
+        <div className="inline-note">
+          <ShieldCheck size={16} />
+          Limitga yetganda yangi so‘rov yuborilmaydi. Boshlangan so‘rov
+          yakunlanishi mumkin. Pul narxi taxmin qilinmaydi; haqiqiy hisob
+          provayder kabinetida.
+        </div>
+        {error && <p className="form-error">{error}</p>}
+        <button className="primary" disabled={busy}>
+          {busy ? "Saqlanmoqda…" : "Limitlarni saqlash"}
+        </button>
+      </form>
+    </section>
   );
 }

@@ -82,6 +82,27 @@ class Database:
                 self.event(
                     db, "project_created", "Shaxsiy ish maydoni yaratildi.", "default"
                 )
+            if version < 2:
+                db.executescript("""
+                CREATE TABLE jobs (
+                    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+                    agent_id TEXT NOT NULL REFERENCES agents(id), source_kind TEXT NOT NULL,
+                    reference_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+                    error_code TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                    UNIQUE(source_kind, reference_id)
+                );
+                CREATE INDEX jobs_pending ON jobs(status,created_at);
+                CREATE TABLE llm_usage (
+                    id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id),
+                    agent_id TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cached_tokens INTEGER NOT NULL DEFAULT 0,
+                    budget_tokens INTEGER NOT NULL, created_at REAL NOT NULL
+                );
+                CREATE INDEX usage_period ON llm_usage(created_at);
+                PRAGMA user_version=2;
+                """)
         path.chmod(0o600)
 
     @contextmanager
@@ -119,7 +140,18 @@ class Database:
         with self.connect() as db:
             return {
                 "agents": [
-                    dict(r) for r in db.execute("SELECT * FROM agents ORDER BY rowid")
+                    {
+                        **dict(r),
+                        "status": "paused"
+                        if not r["enabled"]
+                        else "working"
+                        if db.execute(
+                            "SELECT 1 FROM jobs WHERE agent_id=? AND status='running' LIMIT 1",
+                            (r["id"],),
+                        ).fetchone()
+                        else "idle",
+                    }
+                    for r in db.execute("SELECT * FROM agents ORDER BY rowid")
                 ],
                 "projects": [
                     dict(r)
@@ -143,6 +175,13 @@ class Database:
                     dict(r)
                     for r in db.execute(
                         "SELECT * FROM events WHERE project_id=? ORDER BY id DESC LIMIT 50",
+                        (project_id,),
+                    )
+                ],
+                "jobs": [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id,agent_id,source_kind,reference_id,status,error_code FROM jobs WHERE project_id=? ORDER BY created_at DESC LIMIT 100",
                         (project_id,),
                     )
                 ],

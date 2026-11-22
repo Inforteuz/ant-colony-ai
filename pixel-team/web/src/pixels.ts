@@ -1,13 +1,13 @@
 // Original code-drawn pixel art. No Pixel Agents sprites or assets are copied.
 type C = CanvasRenderingContext2D;
-export const WORLD_W = 768,
-  WORLD_H = 448;
+export const WORLD_W = 1280,
+  WORLD_H = 768;
 export const homes: Record<string, { x: number; y: number }> = {
-  supervisor: { x: 269, y: 191 },
-  developer: { x: 113, y: 274 },
-  qa: { x: 397, y: 274 },
-  devops: { x: 113, y: 387 },
-  security: { x: 397, y: 387 },
+  supervisor: { x: 135, y: 255 },
+  developer: { x: 365, y: 255 },
+  qa: { x: 595, y: 255 },
+  devops: { x: 825, y: 255 },
+  security: { x: 1055, y: 255 },
 };
 const r = (c: C, x: number, y: number, w: number, h: number, color: string) => {
   c.fillStyle = color;
@@ -86,7 +86,24 @@ export function character(
     r(c, x - 9, y - 36, 19, 5, "#638a76");
     r(c, x - 11, y - 32, 23, 3, "#446855");
   }
-  r(c, x - 2, y - 16, 4, 2, "#ffffff40");
+  r(c, x - 2, y - 16, 4, 2, "#ffffff70");
+  r(c, x - 6, y - 13, 2, 8, "#ffffff22");
+  r(c, x + 5, y - 15, 2, 10, "#00000020");
+  r(c, x - 7, y - 29, 3, 8, "#ffffff12");
+  r(c, x + 6, y - 23, 2, 5, "#00000018");
+  if (id === "developer") {
+    r(c, x - 10, y - 28, 3, 8, "#334d64");
+    r(c, x + 10, y - 28, 3, 8, "#334d64");
+    r(c, x - 8, y - 35, 17, 2, "#334d64");
+  }
+  if (id === "qa") {
+    r(c, x - 7, y - 33, 3, 3, "#d4b8e5");
+    r(c, x - 5, y - 14, 10, 2, "#e4d4ed");
+  }
+  if (id === "security") {
+    r(c, x + 3, y - 14, 3, 5, "#eee0c4");
+    r(c, x + 4, y - 13, 1, 3, "#a97762");
+  }
 }
 function plant(c: C, x: number, y: number, size = 1) {
   c.save();
@@ -268,98 +285,214 @@ function kitchen(c: C) {
     r(c, x - 2, 389, 18, 6, "#829a7d");
   }
 }
-export function room(c: C, grid: boolean) {
-  r(c, 0, 0, WORLD_W, WORLD_H, "#182127");
-  // Footing and wall thickness.
-  shadow(c, 31, 36, 719, 397);
-  r(c, 21, 24, 726, 400, "#111b21");
-  r(c, 27, 29, 714, 387, "#303d46");
-  r(c, 33, 36, 702, 70, "#414c53");
-  r(c, 33, 36, 702, 3, "#526068");
-  r(c, 33, 101, 702, 8, "#242e34");
-  // Boards are deliberately hand-colored, not smooth gradients.
-  for (let y = 109; y < 416; y += 14) {
+function roomLabel(c: C, text: string, x: number, y: number) {
+  c.font = "12px monospace";
+  c.fillStyle = "#bdc9bb";
+  c.fillText(text, x, y);
+}
+function meeting(c: C) {
+  r(c, 49, 489, 440, 218, "#526966");
+  r(c, 55, 495, 428, 206, "#5c7470");
+  r(c, 60, 500, 418, 1, "#81988a");
+  r(c, 60, 695, 418, 1, "#81988a");
+  r(c, 67, 464, 136, 47, "#2b3b44");
+  r(c, 71, 468, 128, 38, "#d0d5bf");
+  r(c, 80, 475, 65, 3, "#718b85");
+  r(c, 80, 483, 87, 2, "#9da687");
+  r(c, 80, 491, 43, 2, "#bf9a71");
+  r(c, 212, 464, 118, 45, "#99744e");
+  r(c, 216, 468, 110, 37, "#6f7866");
+  for (let i = 0; i < 4; i++) {
     r(
       c,
-      33,
-      y,
-      702,
-      14,
-      ["#94775c", "#997c60", "#9c7e61", "#927458"][((y - 109) / 14) % 4],
+      222 + i * 23,
+      477,
+      16,
+      16,
+      ["#c5ac83", "#b0c3a2", "#d1b8b4", "#a7b8c1"][i],
     );
-    r(c, 33, y + 13, 702, 1, "#796149");
-    for (let x = 33 + (((y - 109) / 14) % 2) * 31; x < 735; x += 62) {
-      r(c, x, y, 1, 14, "#80674d");
-      r(c, x + 8, y + 4, 28, 1, "#c0a17c22");
-      r(c, x + 25, y + 9, 18, 1, "#604c3922");
+    r(c, 228 + i * 23, 475, 2, 3, "#dbd4b2");
+  }
+  shadow(c, 119, 600, 295, 32);
+  r(c, 120, 551, 288, 70, "#5f4736");
+  r(c, 115, 544, 292, 67, "#b98e60");
+  r(c, 120, 548, 282, 59, "#c59a6b");
+  r(c, 122, 551, 277, 2, "#dbb584");
+  r(c, 122, 601, 277, 2, "#997046");
+  for (const x of [142, 229, 321]) {
+    r(c, x, 520, 35, 24, "#3d4c4c");
+    r(c, x + 2, 517, 31, 21, "#7d9b8a");
+    r(c, x, 618, 35, 24, "#3d4c4c");
+    r(c, x + 2, 615, 31, 21, "#7d9b8a");
+  }
+  for (const x of [151, 245, 338]) {
+    r(c, x, 562, 20, 17, "#d6d8be");
+    r(c, x + 3, 565, 14, 1, "#8e9f8f");
+    r(c, x + 3, 569, 10, 1, "#8e9f8f");
+  }
+  r(c, 221, 572, 28, 18, "#435557");
+  r(c, 223, 574, 24, 14, "#76968e");
+  r(c, 277, 576, 9, 10, "#e2d7b7");
+  r(c, 279, 577, 5, 3, "#715541");
+  plant(c, 463, 533, 1.1);
+  plant(c, 76, 687, 0.85);
+}
+export function room(c: C, grid: boolean, active: Set<string> = new Set()) {
+  r(c, 0, 0, WORLD_W, WORLD_H, "#14212a");
+  // A campus-sized floor plan, three times the original navigable floor area.
+  shadow(c, 34, 42, 1220, 699);
+  r(c, 24, 26, 1232, 710, "#10202a");
+  r(c, 31, 33, 1218, 697, "#304551");
+  r(c, 38, 40, 1204, 76, "#405765");
+  r(c, 38, 40, 1204, 4, "#68838b");
+  r(c, 38, 110, 1204, 10, "#253b46");
+  for (let y = 120; y < 722; y += 16) {
+    r(
+      c,
+      38,
+      y,
+      1204,
+      16,
+      ["#916b4e", "#987253", "#9b7655", "#94704f"][((y - 120) / 16) % 4],
+    );
+    r(c, 38, y + 15, 1204, 1, "#76573e");
+    for (let x = 38 + (((y - 120) / 16) % 2) * 36; x < 1242; x += 72) {
+      r(c, x, y, 1, 16, "#77583f");
+      r(c, x + 9, y + 5, 29, 1, "#b8996d33");
+      r(c, x + 33, y + 10, 21, 1, "#5e463522");
     }
   }
-  r(c, 33, 109, 702, 7, "#00000013");
-  windowFrame(c, 70, 47);
-  bookshelf(c, 183, 47, 88);
-  windowFrame(c, 321, 47);
-  // Noticeboard, framed botanical print, analog clock.
-  r(c, 449, 47, 44, 43, "#b09068");
-  r(c, 452, 50, 38, 37, "#777e69");
-  r(c, 457, 55, 12, 15, "#d8d0ac");
-  r(c, 473, 58, 10, 13, "#b5c4ae");
-  r(c, 461, 75, 16, 7, "#d6af8b");
-  r(c, 556, 48, 33, 39, "#a78662");
-  r(c, 560, 52, 25, 31, "#b8bd9e");
-  r(c, 569, 61, 4, 18, "#677b5a");
-  r(c, 565, 64, 12, 6, "#789068");
-  r(c, 628, 48, 25, 25, "#b2a58b");
-  r(c, 631, 51, 19, 19, "#e2d8bc");
-  r(c, 639, 54, 2, 9, "#47534f");
-  r(c, 640, 62, 6, 2, "#47534f");
-  // Room divider with an opening. Divider's top face reads as a pixel wall.
-  r(c, 501, 105, 17, 145, "#25343c");
-  r(c, 501, 105, 5, 142, "#536269");
-  r(c, 501, 250, 17, 4, "#7a8986");
-  r(c, 501, 315, 17, 101, "#25343c");
-  r(c, 501, 315, 5, 101, "#536269");
-  r(c, 501, 315, 17, 4, "#7a8986");
-  r(c, 501, 254, 4, 61, "#967d61");
+  for (let i = 0; i < 5; i++) {
+    const x = 72 + i * 230;
+    windowFrame(c, x, 55);
+    bookshelf(c, x + 108, 53, 78);
+  }
+  const stations = [
+    ["supervisor", "#dfb973"],
+    ["developer", "#8fb8e3"],
+    ["qa", "#bca0df"],
+    ["devops", "#8ec5ae"],
+    ["security", "#e2a0a0"],
+  ];
+  const names = [
+    "SUPERVISOR",
+    "DEVELOPER",
+    "QA ENGINEER",
+    "DEVOPS",
+    "SECURITY",
+  ];
+  stations.forEach(([id, color], i) => {
+    const x = 66 + i * 230;
+    r(c, x, 144, 176, 153, "#465c5c");
+    r(c, x + 4, 148, 168, 145, "#607a72");
+    r(c, x + 8, 152, 160, 1, "#8ca392");
+    r(c, x + 8, 287, 160, 1, "#8ca392");
+    c.font = "10px monospace";
+    c.fillStyle = color;
+    c.fillText(names[i], x + 17, 168);
+    desk(c, x + 24, 190, color, active.has(id));
+    // Paper tray, notebook, and personal shelves make each workstation distinct.
+    r(c, x + 140, 194, 20, 33, "#4e5449");
+    r(c, x + 142, 196, 16, 7, "#d4c8aa");
+    r(c, x + 142, 207, 16, 7, "#a99f7b");
+    r(c, x + 142, 219, 16, 5, color);
+    plant(c, x + 155, 282, 0.6);
+  });
+  // A broad circulation spine keeps movement away from desks and furniture.
+  r(c, 49, 347, 1181, 79, "#756d56");
+  r(c, 52, 350, 1175, 73, "#9d9474");
+  for (let x = 56; x < 1227; x += 24) {
+    r(c, x, 355, 10, 1, "#c2b38c");
+    r(c, x, 417, 10, 1, "#c2b38c");
+  }
+  r(c, 67, 315, 165, 22, "#5b4f42");
+  r(c, 64, 310, 171, 19, "#aa845b");
+  r(c, 73, 305, 30, 8, "#789f9b");
+  r(c, 110, 302, 20, 11, "#caad7e");
+  r(c, 144, 304, 47, 7, "#b8b89b");
+  // Compact server racks are scenery; their LEDs do not represent live systems.
+  for (let k = 0; k < 3; k++) {
+    const x = 1000 + k * 57;
+    r(c, x, 301, 45, 41, "#273a44");
+    r(c, x + 3, 304, 39, 34, "#3b515a");
+    for (let j = 0; j < 4; j++) {
+      r(c, x + 6, 307 + j * 7, 31, 4, "#20323d");
+      r(c, x + 31, 308 + j * 7, 3, 2, j % 2 ? "#9abc97" : "#d9b872");
+    }
+  }
+  plant(c, 478, 327, 0.85);
+  plant(c, 935, 327, 0.85);
+  // Lower wing, with wide openings into independent meeting, lounge and kitchen areas.
+  r(c, 38, 447, 1204, 12, "#293c47");
+  r(c, 38, 447, 1204, 3, "#60747b");
+  for (const x of [224, 640, 1058]) {
+    r(c, x, 447, 83, 12, "#927153");
+    r(c, x, 447, 83, 2, "#b8976c");
+  }
+  r(c, 507, 459, 14, 263, "#2b404a");
+  r(c, 507, 459, 4, 263, "#5b7278");
+  r(c, 842, 459, 14, 263, "#2b404a");
+  r(c, 842, 459, 4, 263, "#5b7278");
+  meeting(c);
+  r(c, 532, 485, 298, 220, "#3b555c");
+  r(c, 537, 490, 288, 210, "#607c80");
+  c.save();
+  c.translate(17, 365);
   lounge(c);
+  c.restore();
+  r(c, 570, 669, 155, 17, "#4f685e");
+  r(c, 572, 666, 151, 14, "#92a58c");
+  r(c, 774, 528, 35, 60, "#4b4240");
+  r(c, 777, 531, 29, 53, "#96725b");
+  for (let i = 0; i < 5; i++)
+    r(
+      c,
+      781,
+      537 + i * 9,
+      20,
+      5,
+      ["#a6b19a", "#b6a384", "#7a9a9c", "#b49a8b", "#cebd91"][i],
+    );
+  for (let y = 485; y < 706; y += 20)
+    for (let x = 869; x < 1231; x += 20)
+      r(
+        c,
+        x,
+        y,
+        20,
+        20,
+        ((x - 869) / 20 + (y - 485) / 20) % 2 ? "#768b85" : "#a9b6a5",
+      );
+  c.save();
+  c.translate(344, 235);
   kitchen(c);
-  // Workspace rug, pin-stripes and station furniture.
-  r(c, 190, 125, 158, 96, "#687e73");
-  r(c, 194, 129, 150, 88, "#75897b");
-  r(c, 197, 132, 144, 1, "#a2b49b");
-  r(c, 197, 211, 144, 1, "#a2b49b");
-  desk(c, 224, 130, "#b9a17c");
-  desk(c, 68, 213, "#96a9bc");
-  desk(c, 352, 213, "#b5a0c5");
-  desk(c, 68, 326, "#8fae9e");
-  desk(c, 352, 326, "#c5998f");
-  plant(c, 54, 185, 1);
-  plant(c, 481, 199, 0.85);
-  plant(c, 46, 401, 0.8);
-  plant(c, 717, 92, 0.7);
-  // Books, a water dispenser and a pet bed make the office feel inhabited.
-  r(c, 202, 334, 28, 47, "#38464b");
-  r(c, 206, 344, 20, 28, "#b0b9af");
-  r(c, 209, 329, 14, 18, "#91b0b4");
-  r(c, 210, 326, 12, 3, "#bac8bf");
-  r(c, 211, 356, 3, 3, "#8cabc1");
-  r(c, 218, 356, 3, 3, "#bd8e85");
-  r(c, 446, 389, 32, 14, "#755b58");
-  r(c, 449, 387, 26, 12, "#af8e7b");
-  r(c, 453, 389, 18, 7, "#907365");
-  r(c, 298, 349, 26, 19, "#695846");
-  r(c, 295, 347, 32, 5, "#a18a64");
-  r(c, 301, 350, 2, 15, "#b5a57d");
-  // Foreground edge.
-  r(c, 27, 416, 714, 7, "#4a4640");
-  r(c, 27, 423, 714, 5, "#101a21");
+  c.restore();
+  r(c, 1110, 557, 84, 60, "#766044");
+  r(c, 1107, 551, 88, 59, "#c49d69");
+  r(c, 1112, 555, 78, 50, "#d2b280");
+  r(c, 1126, 569, 18, 17, "#e1d7b3");
+  r(c, 1159, 569, 14, 17, "#a7b6a0");
+  for (const x of [1111, 1170]) {
+    r(c, x, 623, 25, 25, "#4d695d");
+    r(c, x + 2, 620, 21, 20, "#91a88b");
+  }
+  plant(c, 1211, 537, 1.0);
+  plant(c, 1222, 702, 0.85);
+  roomLabel(c, "MEETING ROOM", 343, 481);
+  roomLabel(c, "LOUNGE & LIBRARY", 550, 481);
+  roomLabel(c, "COFFEE CORNER", 887, 481);
+  plant(c, 55, 329, 0.9);
+  plant(c, 1222, 329, 0.9);
+  r(c, 38, 722, 1204, 8, "#3e4c4a");
+  r(c, 31, 730, 1218, 7, "#0e1b24");
   if (grid) {
-    for (let x = 33; x < 735; x += 16) r(c, x, 109, 1, 307, "#f2f6da18");
-    for (let y = 109; y < 416; y += 16) r(c, 33, y, 702, 1, "#f2f6da18");
+    for (let x = 38; x < 1242; x += 20) r(c, x, 120, 1, 602, "#f2f6da18");
+    for (let y = 120; y < 722; y += 20) r(c, 38, y, 1204, 1, "#f2f6da18");
   }
 }
 export function cat(c: C, t: number) {
-  const x = 460,
-    y = 393;
+  const x = 791,
+    y = 685;
   r(c, x - 7, y - 9, 17, 10, "#b9a68c");
   r(c, x - 8, y - 13, 9, 8, "#c6b297");
   r(c, x - 8, y - 16, 3, 5, "#c6b297");

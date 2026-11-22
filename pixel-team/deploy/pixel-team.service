@@ -1,0 +1,39 @@
+[Unit]
+Description=Taskflow private AI team studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pixelteam
+Group=pixelteam
+WorkingDirectory=/opt/pixel-team/current
+EnvironmentFile=/etc/pixel-team.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/pixel-team/venv/bin/python -m uvicorn backend.entrypoint:app --host 127.0.0.1 --port 8091 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1,::1 --no-access-log
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/srv/pixel-team/data
+InaccessiblePaths=/www /etc/ssh /var/lib/mysql /var/lib/postgresql
+UMask=0077
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=64
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

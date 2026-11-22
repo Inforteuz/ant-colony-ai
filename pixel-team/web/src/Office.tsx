@@ -36,7 +36,17 @@ export default function Office({
   zoom: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const hit = useRef<{ id: string; x: number; y: number }[]>([]);
+  const hit = useRef<
+    { id: string; x: number; y: number; rx: number; ry: number }[]
+  >([]);
+  const camera = useRef({ x: 0, y: 0 });
+  const drag = useRef<{
+    x: number;
+    y: number;
+    cx: number;
+    cy: number;
+    moved: boolean;
+  } | null>(null);
   const sceneTime = useRef(0);
   const [tip, setTip] = useState<string | null>(null);
   useEffect(() => {
@@ -62,23 +72,56 @@ export default function Office({
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, w, h);
       c.imageSmoothingEnabled = false;
-      const scale = Math.min(w / WORLD_W, h / WORLD_H) * zoom;
-      const ox = (w - WORLD_W * scale) / 2,
-        oy = (h - WORLD_H * scale) / 2;
+      const scale =
+        Math.max(Math.min(w / WORLD_W, h / WORLD_H), 0.65 * dpr) * zoom;
+      const mx = Math.max(0, (WORLD_W * scale - w) / 2),
+        my = Math.max(0, (WORLD_H * scale - h) / 2);
+      camera.current.x = Math.max(
+        -mx / dpr,
+        Math.min(mx / dpr, camera.current.x),
+      );
+      camera.current.y = Math.max(
+        -my / dpr,
+        Math.min(my / dpr, camera.current.y),
+      );
+      const ox = (w - WORLD_W * scale) / 2 + camera.current.x * dpr,
+        oy = (h - WORLD_H * scale) / 2 + camera.current.y * dpr;
       c.translate(Math.round(ox), Math.round(oy));
       c.scale(scale, scale);
-      room(c, grid);
+      room(
+        c,
+        grid,
+        new Set(agents.filter((a) => a.status === "working").map((a) => a.id)),
+      );
       hit.current = [];
       const positions = agents
         .map((a, index) => {
           const home = homes[a.id] || homes.supervisor;
           // Idle motion is ambience, never shown as execution or fabricated work.
-          const phase = time * 0.18 + index * 1.6;
-          const walk = a.enabled && Math.sin(phase) > 0.72;
-          const progress = walk ? (Math.sin(phase) - 0.72) / 0.28 : 0;
-          const excursion = Math.sin(progress * Math.PI);
-          const x = home.x + Math.round(excursion * 18 * (index % 2 ? -1 : 1));
-          const y = home.y + Math.round(excursion * 4);
+          const phase = (time + index * 17) % 85;
+          const walk = !!a.enabled && a.status !== "working" && phase > 50;
+          const progress = walk ? (phase - 50) / 35 : 0;
+          const waypoints = [
+            home,
+            { x: home.x, y: 338 },
+            { x: home.x + (index % 2 ? -45 : 45), y: 338 },
+            { x: home.x, y: 338 },
+            home,
+          ];
+          const leg = Math.min(3, Math.floor(progress * 4)),
+            f = progress * 4 - leg;
+          const x =
+            home.x +
+            (walk
+              ? (waypoints[leg].x - home.x) * (1 - f) +
+                (waypoints[leg + 1].x - home.x) * f
+              : 0);
+          const y =
+            home.y +
+            (walk
+              ? (waypoints[leg].y - home.y) * (1 - f) +
+                (waypoints[leg + 1].y - home.y) * f
+              : 0);
           return { a, x, y, step: walk ? Math.floor(time * 5) % 2 : 0 };
         })
         .sort((a, b) => a.y - b.y);
@@ -87,7 +130,9 @@ export default function Office({
         hit.current.push({
           id: a.id,
           x: (x * scale) / dpr + ox / dpr,
-          y: (y * scale) / dpr + oy / dpr,
+          y: ((y - 17) * scale) / dpr + oy / dpr,
+          rx: Math.max(12, (14 * scale) / dpr),
+          ry: Math.max(16, (21 * scale) / dpr),
         });
         if (selected === a.id || tip === a.id) {
           c.font = "10px monospace";
@@ -112,25 +157,71 @@ export default function Office({
       className="office-canvas"
       role="img"
       aria-label="Besh AI agentli jonli piksel ofis. Agentni tanlash uchun ustiga bosing yoki pastdagi kartalardan foydalaning."
-      onPointerMove={(e) => {
-        const box = e.currentTarget.getBoundingClientRect();
-        const h = hit.current.find(
-          (p) =>
-            Math.abs(p.x - (e.clientX - box.left)) < 22 &&
-            Math.abs(p.y - 18 - (e.clientY - box.top)) < 32,
-        );
-        setTip(h?.id || null);
-        e.currentTarget.style.cursor = h ? "pointer" : "default";
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (
+          ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)
+        ) {
+          e.preventDefault();
+          camera.current.x +=
+            e.key === "ArrowLeft" ? 60 : e.key === "ArrowRight" ? -60 : 0;
+          camera.current.y +=
+            e.key === "ArrowUp" ? 60 : e.key === "ArrowDown" ? -60 : 0;
+        }
       }}
-      onPointerLeave={() => setTip(null)}
-      onClick={(e) => {
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = {
+          x: e.clientX,
+          y: e.clientY,
+          cx: camera.current.x,
+          cy: camera.current.y,
+          moved: false,
+        };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current) {
+          const dx = e.clientX - drag.current.x,
+            dy = e.clientY - drag.current.y;
+          if (Math.abs(dx) + Math.abs(dy) > 5) drag.current.moved = true;
+          if (drag.current.moved) {
+            camera.current = {
+              x: drag.current.cx + dx,
+              y: drag.current.cy + dy,
+            };
+            e.currentTarget.style.cursor = "grabbing";
+            setTip(null);
+            return;
+          }
+        }
         const box = e.currentTarget.getBoundingClientRect();
-        const h = hit.current.find(
+        const found = hit.current.find(
           (p) =>
-            Math.abs(p.x - (e.clientX - box.left)) < 24 &&
-            Math.abs(p.y - 18 - (e.clientY - box.top)) < 34,
+            Math.abs(p.x - (e.clientX - box.left)) < p.rx &&
+            Math.abs(p.y - (e.clientY - box.top)) < p.ry,
         );
-        if (h) onSelect(h.id);
+        setTip(found?.id || null);
+        e.currentTarget.style.cursor = found ? "pointer" : "grab";
+      }}
+      onPointerUp={(e) => {
+        if (drag.current && !drag.current.moved) {
+          const box = e.currentTarget.getBoundingClientRect();
+          const found = hit.current.find(
+            (p) =>
+              Math.abs(p.x - (e.clientX - box.left)) < p.rx &&
+              Math.abs(p.y - (e.clientY - box.top)) < p.ry,
+          );
+          if (found) onSelect(found.id);
+        }
+        drag.current = null;
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        e.currentTarget.style.cursor = "grab";
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+      onPointerLeave={() => {
+        if (!drag.current) setTip(null);
       }}
     />
   );

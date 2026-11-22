@@ -259,7 +259,11 @@ class OwnerAccessMiddleware:
                     "camera=(), microphone=(), geolocation=()"
                 )
                 headers["Content-Security-Policy"] = (
-                    "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+                    "default-src 'self'; script-src 'self'; "
+                    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+                    "connect-src 'self'; frame-ancestors 'none'; object-src 'none'; "
+                    "base-uri 'self'; form-action 'self'"
                 )
                 if self.settings.secure_cookie:
                     headers["Strict-Transport-Security"] = "max-age=31536000"
