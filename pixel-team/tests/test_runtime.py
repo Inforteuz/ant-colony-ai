@@ -182,6 +182,8 @@ def test_common_reasoning_wrappers_are_not_saved_as_chat():
         "Final Answer:\n**Aniq javob**"
     )
     assert clean_response_text(raw) == "**Aniq javob**"
+    assert clean_response_text("Qisqa javob.\n\n### Tahlil\nIchki mulohaza") == "Qisqa javob."
+    assert clean_response_text("Analysis:\nprivate reasoning") == ""
 
 
 def test_reasoning_without_final_answer_is_rejected(tmp_path, password_hash):

@@ -40,6 +40,10 @@ def clean_response_text(text):
     reasoning = REASONING_HEADING.search(clean)
     final = FINAL_HEADING.search(clean)
     if reasoning and final and final.start() > reasoning.start():
+        clean = clean[: reasoning.start()] + clean[final.end() :]
+    elif reasoning:
+        clean = clean[: reasoning.start()]
+    elif final:
         clean = clean[final.end() :]
     return clean.strip()
 
