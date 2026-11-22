@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ant Colony · Kirish</title>
+  <link rel="stylesheet" href="/static/css/auth.css">
+  <script src="/static/js/auth-login.js" defer></script>
+</head>
+<body>
+  <main class="login-card">
+    <div class="brand-mark" aria-hidden="true">A</div>
+    <p class="eyebrow">ANT COLONY / PRIVATE STUDIO</p>
+    <h1>Jamoangizga<br>xush kelibsiz.</h1>
+    <p class="intro">AI jamoani boshqarish uchun administrator sifatida kiring.</p>
+    <form id="login-form">
+      <label for="password">Administrator paroli</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024" autofocus>
+      <button type="submit" id="submit">Studioga kirish <span aria-hidden="true">→</span></button>
+    </form>
+    <p id="message" role="status" aria-live="polite"></p>
+    <p id="setup" hidden>Avval serverda <code>python -m ant_colony.admin</code> orqali parol sozlang va serverni qayta ishga tushiring.</p>
+    <footer>Shaxsiy ish maydoni · Faqat egasi uchun</footer>
+  </main>
+</body>
+</html>

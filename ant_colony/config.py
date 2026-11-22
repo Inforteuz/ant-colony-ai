@@ -11,13 +11,45 @@ from typing import Dict, Any
 PACKAGE_DIR = Path(__file__).resolve().parent
 BASE_DIR = PACKAGE_DIR.parent
 
+
+def _load_dotenv(path: Path) -> None:
+    """
+    `.env` faylini muhit o'zgaruvchilariga yuklaydi (tashqi kutubxonasiz).
+
+    MUHIM: ilgari setup sehrgari `.env` faylini YOZARDI, lekin uni hech kim
+    O'QIMASDI — serverni qayta ishga tushirgach kalitlar yo'qolardi va ilova
+    faqat kodga yozib qo'yilgan zaxira kalitlar hisobiga ishlardi. Endi kalitlar
+    haqiqatan ham `.env` dan tiklanadi.
+
+    Tizim muhitida allaqachon mavjud qiymat ustunroq — CI/Docker'da `.env`
+    faylni majburan bosib o'tmasligi uchun.
+    """
+    if not path.exists():
+        return
+    try:
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except Exception:
+        # Buzuq `.env` butun ilovani to'xtatmasligi kerak.
+        pass
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 # Ishchi (vaqtinchalik) fayllar va runtime holati.
-WORKSPACE_DIR = BASE_DIR / "workspace"
-WORKSPACE_DIR.mkdir(exist_ok=True)
+WORKSPACE_DIR = Path(os.getenv("ANT_WORKSPACE_DIR", str(BASE_DIR / "workspace"))).expanduser()
+WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Runtime holati bitta joyda: kesh, ELO matritsasi, PM xotirasi, loglar.
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path(os.getenv("ANT_DATA_DIR", str(BASE_DIR / "data"))).expanduser()
+DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
 
 # Rol yo'riqnomalari (Markdown) va veb-interfeys.
 ROLES_DIR = BASE_DIR / "roles"
@@ -71,36 +103,7 @@ def get_language_preference() -> str:
     return load_app_settings().get("language", DEFAULT_LANGUAGE)
 
 
-def _load_dotenv(path: Path) -> None:
-    """
-    `.env` faylini muhit o'zgaruvchilariga yuklaydi (tashqi kutubxonasiz).
 
-    MUHIM: ilgari setup sehrgari `.env` faylini YOZARDI, lekin uni hech kim
-    O'QIMASDI — serverni qayta ishga tushirgach kalitlar yo'qolardi va ilova
-    faqat kodga yozib qo'yilgan zaxira kalitlar hisobiga ishlardi. Endi kalitlar
-    haqiqatan ham `.env` dan tiklanadi.
-
-    Tizim muhitida allaqachon mavjud qiymat ustunroq — CI/Docker'da `.env`
-    faylni majburan bosib o'tmasligi uchun.
-    """
-    if not path.exists():
-        return
-    try:
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key = key.strip()
-            value = value.strip().strip('"').strip("'")
-            if key and key not in os.environ:
-                os.environ[key] = value
-    except Exception:
-        # Buzuq `.env` butun ilovani to'xtatmasligi kerak.
-        pass
-
-
-_load_dotenv(BASE_DIR / ".env")
 
 # Loyihalar papkasi. Standart — foydalanuvchi uy katalogidagi `AntColonyProjects`.
 # Har qanday OS'da ishlaydi; `PROJECTS_BASE_DIR` env orqali o'zgartiriladi.

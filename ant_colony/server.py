@@ -9,10 +9,11 @@ import asyncio
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+from urllib.parse import urlsplit
 from fastapi import FastAPI, File, Request, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
 from ant_colony.config import (
@@ -41,15 +42,21 @@ from ant_colony.runtime.tools import (
     walk_project_files, _skip_entry, MAX_WALK_FILES,
 )
 import ant_colony.config as _config_module
+from ant_colony.web_security import AuthStore, OwnerAccessMiddleware, SecuritySettings, auth_router
 
 app = FastAPI(title="Ant Colony AI Agent Platform")
-
+security_settings = SecuritySettings.from_env()
+auth_store = AuthStore(DATA_DIR / "auth.sqlite3")
+app.include_router(auth_router(security_settings, auth_store, STATIC_DIR))
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    OwnerAccessMiddleware, settings=security_settings, store=auth_store,
+)
+# No wildcard CORS or Host trust. A reverse proxy must preserve the public Host.
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["localhost", "127.0.0.1", "[::1]"] + (
+        [urlsplit(security_settings.public_url).hostname] if security_settings.public_url else []
+    ),
 )
 
 @app.on_event("startup")
@@ -619,8 +626,7 @@ class TerminalRequest(BaseModel):
 
 @app.post("/api/terminal/exec")
 async def exec_terminal(req: TerminalRequest):
-    result = run_shell_command(req.command, req.cwd)
-    return result
+    raise HTTPException(status_code=403, detail="Terminal API is disabled by server policy")
 
 # ==========================================================
 # Foydalanuvchi materiallari: fayl / ZIP / papka yo'li

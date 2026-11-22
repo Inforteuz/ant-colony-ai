@@ -1,5 +1,11 @@
 # Ant Colony AI
 
+> **Telegram Team development:** audit and owner web access are implemented locally.
+> The five-bot MVP is still in progress. See [reuse audit](docs/REUSE_AUDIT.md),
+> [implementation gates](docs/IMPLEMENTATION_PLAN.md) and
+> [secure local setup](docs/SECURITY_SETUP.md). Use the setup instructions below
+> before opening the studio. Terminal API and publication writes are disabled.
+
 **An autonomous multi-agent platform with a live 3D office.** You give one task to the
 Project Manager agent; it plans the architecture, splits the work across specialised AI
 agents (developer, designer, QA, DevOps, analyst, marketer, legal), runs them against real
@@ -38,9 +44,11 @@ cd ant-colony-ai
 
 python3 -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock
 
-cp .env.example .env              # then put at least one API key in .env
+cp .env.example .env
+chmod 600 .env
+python -m ant_colony.admin        # copy the generated hash into .env
 python run.py
 ```
 
@@ -176,22 +184,20 @@ Keys are read **only** from the environment (`.env` or system env). Nothing is h
 
 ## Security model
 
-This is a local-first developer tool, not a hardened multi-tenant service. Understand
-these three facts before deploying it anywhere shared:
+The studio now requires a single-owner login. Without a configured password hash,
+private routes are closed. Sessions are persisted and revocable; mutations require
+CSRF tokens and same-origin requests. Login attempts are throttled, administrative
+mutations are audited, and terminal execution/publication API writes are disabled.
 
-1. **There is no authentication.** Every HTTP endpoint is open to whoever can reach the port.
-2. **`POST /api/terminal/exec` runs shell commands** in the workspace directory. There is a
-   blocklist of destructive patterns and Unix resource limits (CPU, file size, process
-   count), but a blocklist is not a sandbox.
-3. **Agents write files** to `PROJECTS_BASE_DIR` and can execute the code they write.
+This is still a local-first developer tool. Owner-authorized orchestration retains
+file and process tools; authentication is not an execution sandbox. The legacy
+Telegram transport, file ingestion and workspace policies have pending changes in
+[the implementation gates](docs/IMPLEMENTATION_PLAN.md). Do not expose this as a
+completed production service yet.
 
-Consequently:
-
-- The server binds to `127.0.0.1` by default. Setting `ANT_HOST=0.0.0.0` exposes remote
-  code execution to everyone on that network. Only do it inside an isolated network or
-  behind an authenticating reverse proxy.
-- Prefer running it in a container or VM if you plan to leave it up.
-- Never point `PROJECTS_BASE_DIR` at a directory containing data you cannot afford to lose.
+For local password setup, HTTPS/proxy requirements, persistent data paths and
+known limitations, read [Security setup](docs/SECURITY_SETUP.md). Use a dedicated
+unprivileged service account and finish the deployment gate before VPS rollout.
 
 Found a security issue? Please open a private report rather than a public issue.
 
@@ -304,8 +310,10 @@ Issues and pull requests are welcome. Please:
 
 ```bash
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env      # .env ichiga kamida bitta API kalit yozing
+pip install --require-hashes -r requirements.lock
+cp .env.example .env
+chmod 600 .env
+python -m ant_colony.admin  # chiqqan parol hashini .env ichiga yozing
 python run.py          # http://127.0.0.1:8080
 ```
 
@@ -318,7 +326,8 @@ konsolida ham shu vazifaning token narxi ko'rsatiladi. Pul hisobini ko'rish uchu
 `data/model_pricing.json` faylida o'z narxlaringizni yozing — platforma narxni o'zi
 o'ylab topmaydi.
 
-**Xavfsizlik:** platforma shell buyruqlarini bajaradi va fayl yozadi, autentifikatsiya
-yo'q. Shu sababli server standart holatda faqat `127.0.0.1` da tinglaydi. `ANT_HOST=0.0.0.0`
-qilish — tarmoqdagi har kimga masofadan buyruq bajarish imkonini berish demakdir; buni
-faqat izolyatsiyalangan tarmoqda yoki autentifikatsiyalovchi proksi ortida qiling.
+**Xavfsizlik:** web-panel administrator kirishi, sessiya, CSRF va urinishlar limiti
+bilan himoyalangan. Terminal API va avtomatik nashr so'rovlari yopilgan. Agent
+asboblari uchun alohida tizim foydalanuvchisi va ishchi katalog chegaralari hali
+joriy qilinadi. VPSga chiqarishdan avval [xavfsizlik yo'riqnomasini](docs/SECURITY_SETUP.md)
+va qolgan qabul bosqichlarini yakunlang.

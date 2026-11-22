@@ -49,6 +49,14 @@ workspace/
 data/
 telegram_config.json
 *.log
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.pytest_cache/
+tmp/
+output/
+.env.*
+!.env.example
 
 # Sinov/vaqtinchalik artefaktlar
 TEST_DOC.md

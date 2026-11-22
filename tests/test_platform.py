@@ -16,7 +16,20 @@ import json
 import shutil
 import asyncio
 import tempfile
+import os
+import atexit
 from pathlib import Path
+
+# The upstream offline suite assumed real configured providers and wrote runtime
+# state to the checkout. Give it deterministic, non-network fixtures instead.
+if "--online" not in sys.argv:
+    _offline_root = tempfile.TemporaryDirectory(prefix="ant-platform-tests-")
+    atexit.register(_offline_root.cleanup)
+    for _name, _folder in (("ANT_DATA_DIR", "data"), ("ANT_WORKSPACE_DIR", "scratch"),
+                           ("PROJECTS_BASE_DIR", "projects")):
+        os.environ[_name] = str(Path(_offline_root.name) / _folder)
+    for _key in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
+        os.environ[_key] = "offline-test-placeholder"
 
 # Skript sifatida ishga tushirilganda ham paket topilsin
 # (`python tests/test_platform.py`). pytest'da bu allaqachon ishlaydi.
