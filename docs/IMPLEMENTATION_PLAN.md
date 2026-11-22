@@ -1,3 +1,9 @@
+> **Superseded architecture decision (2026-11-22):** the owner requested an
+> independent application with a Pixel Agents-style UI. The active plan is
+> [`pixel-team/docs/ARCHITECTURE.md`](../pixel-team/docs/ARCHITECTURE.md).
+> The milestones below remain useful requirement references; their old status
+> must not be interpreted as implementation in the independent app.
+
 # Telegram Team implementation gates
 
 The PDF v1.1 is the product specification; quoted prompts within it are reference

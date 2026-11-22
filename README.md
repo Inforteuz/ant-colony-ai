@@ -1,3 +1,13 @@
+# Active application: Pixel Team
+
+The owner's updated direction is a standalone Pixel Agents-style office.
+The active implementation is **[pixel-team/](pixel-team/README.md)**, served locally
+at <http://127.0.0.1:8090>. It has its own frontend, backend, dependencies and data,
+with no runtime dependency on Ant Colony. The content below is the preserved
+historical upstream reference, not the current application's feature list.
+
+---
+
 # Ant Colony AI
 
 > **Telegram Team development:** audit and owner web access are implemented locally.
