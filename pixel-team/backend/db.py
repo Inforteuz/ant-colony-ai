@@ -103,6 +103,54 @@ class Database:
                 CREATE INDEX usage_period ON llm_usage(created_at);
                 PRAGMA user_version=2;
                 """)
+            if version < 3:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE telegram_inbox (
+                    id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL, update_id INTEGER NOT NULL,
+                    payload TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL,
+                    UNIQUE(bot_id, update_id)
+                );
+                CREATE TABLE telegram_routes (
+                    job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+                    chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+                    peer_agent TEXT REFERENCES agents(id), first_reply TEXT REFERENCES messages(id)
+                );
+                CREATE TABLE telegram_outbox (
+                    id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id),
+                    chat_id INTEGER NOT NULL, reply_to INTEGER NOT NULL,
+                    text TEXT NOT NULL, status TEXT NOT NULL,
+                    created_at REAL NOT NULL, telegram_message_id INTEGER
+                );
+                CREATE TABLE telegram_attachments (
+                    id INTEGER PRIMARY KEY REFERENCES telegram_inbox(id),
+                    project_id TEXT NOT NULL REFERENCES projects(id),
+                    kind TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+                    file_id TEXT NOT NULL, uploader INTEGER NOT NULL, sha256 TEXT NOT NULL,
+                    content BLOB NOT NULL, created_at REAL NOT NULL
+                );
+                CREATE TABLE voice_usage (created_at REAL NOT NULL);
+                PRAGMA user_version=3;
+                COMMIT;
+                """)
+            if version < 4:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE llm_usage ADD COLUMN provider_id TEXT NOT NULL DEFAULT 'deepseek';
+                PRAGMA user_version=4;
+                COMMIT;
+                """)
+            if version < 5:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE job_steps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id),
+                    step TEXT NOT NULL, created_at REAL NOT NULL
+                );
+                CREATE INDEX job_steps_job ON job_steps(job_id, id);
+                PRAGMA user_version=5;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager
@@ -128,6 +176,12 @@ class Database:
                 "SELECT value FROM settings WHERE key=?", (key,)
             ).fetchone()
         return json.loads(row["value"]) if row else default
+
+    def job_step(self, conn, job_id, step):
+        conn.execute(
+            "INSERT INTO job_steps(job_id,step,created_at) VALUES (?,?,?)",
+            (job_id, step, time.time()),
+        )
 
     def save_setting(self, key, value):
         with self.connect() as db:
@@ -178,10 +232,27 @@ class Database:
                         (project_id,),
                     )
                 ],
+                "attachments": [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id,kind,name,length(content) AS size FROM telegram_attachments "
+                        "WHERE project_id=? ORDER BY id DESC LIMIT 50",
+                        (project_id,),
+                    )
+                ],
                 "jobs": [
                     dict(r)
                     for r in db.execute(
-                        "SELECT id,agent_id,source_kind,reference_id,status,error_code FROM jobs WHERE project_id=? ORDER BY created_at DESC LIMIT 100",
+                        "SELECT id,agent_id,source_kind,reference_id,status,error_code,created_at,updated_at "
+                        "FROM jobs WHERE project_id=? ORDER BY created_at DESC LIMIT 100",
+                        (project_id,),
+                    )
+                ],
+                "job_steps": [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT s.job_id,s.step,s.created_at FROM job_steps s JOIN jobs j ON j.id=s.job_id "
+                        "WHERE j.project_id=? ORDER BY s.id DESC LIMIT 400",
                         (project_id,),
                     )
                 ],

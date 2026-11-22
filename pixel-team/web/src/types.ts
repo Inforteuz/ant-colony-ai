@@ -7,6 +7,8 @@ export type Agent = {
   model: string;
   persona: string;
   enabled: number;
+  monthly_call_limit: number | null;
+  provider_id: string;
   status: "idle" | "working" | "paused";
 };
 export type Task = {
@@ -25,6 +27,14 @@ export type Message = {
   created_at: number;
 };
 export type Project = { id: string; name: string };
+export type Provider = {
+  id: string;
+  name: string;
+  adapter: string;
+  base_url: string;
+  model: string;
+  configured: boolean;
+};
 export type Activity = {
   id: number;
   kind: string;
@@ -37,14 +47,38 @@ export type Studio = {
   tasks: Task[];
   messages: Message[];
   events: Activity[];
+  attachments: { id: number; name: string; kind: string; size: number }[];
+  project_memory: string;
+  project_brief_connected: boolean;
+  providers: Provider[];
   integrations: {
     provider: boolean;
     model: string;
     telegram: boolean;
+    telegram_status: {
+      configured: boolean;
+      connected: boolean;
+      voice: boolean;
+      bots: number;
+    };
     github: boolean;
     executor: boolean;
   };
-  usage: { calls: number; tokens: number; cost: number | null };
+  usage: {
+    calls: number;
+    tokens: number;
+    input_tokens: number;
+    cached_tokens: number;
+    cost: number | null;
+    by_agent: {
+      agent_id: string;
+      provider_id: string;
+      calls: number;
+      input_tokens: number;
+      output_tokens: number;
+      cached_tokens: number;
+    }[];
+  };
   limits: {
     paid_calls_enabled: boolean;
     monthly_call_limit: number;
@@ -62,6 +96,8 @@ export type Studio = {
     agent_id: string;
     status: string;
     error_code: string | null;
+    created_at: number;
   }[];
+  job_steps: { job_id: string; step: string; created_at: number }[];
   version: string;
 };

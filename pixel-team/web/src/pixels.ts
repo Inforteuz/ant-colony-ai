@@ -1,5 +1,6 @@
 // Original code-drawn pixel art. No Pixel Agents sprites or assets are copied.
 type C = CanvasRenderingContext2D;
+export type Facing = "down" | "up" | "left" | "right";
 export const WORLD_W = 1280,
   WORLD_H = 768;
 export const homes: Record<string, { x: number; y: number }> = {
@@ -24,6 +25,7 @@ export function character(
   id: string,
   step = 0,
   selected = false,
+  facing: Facing = "down",
 ) {
   x = Math.round(x);
   y = Math.round(y);
@@ -45,27 +47,40 @@ export function character(
     )[id] || "#302e35";
   const skin =
     id === "devops" ? "#bc8c68" : id === "security" ? "#d8a88c" : "#edc4a0";
-  // Shoes, alternating walking frames, trousers.
-  r(c, x - 6, y - 5, 5, 6, "#313744");
-  r(c, x + 2, y - 5 + (step % 2), 5, 6, "#313744");
-  r(c, x - 7, y, 7, 3, "#292c34");
-  r(c, x + 2, y + (step % 2), 7, 3, "#292c34");
+  const stride = step === 0 ? 0 : step === 1 ? 2 : -2;
+  const side = facing === "left" || facing === "right";
+  const look = facing === "left" ? -1 : 1;
+  // The stride changes both feet and arms, even at pixel scale.
+  r(c, x - 6, y - 5 + stride, 5, 6, "#313744");
+  r(c, x + 2, y - 5 - stride, 5, 6, "#313744");
+  r(c, x - 7 + (side ? stride : 0), y + stride, 7, 3, "#292c34");
+  r(c, x + 2 - (side ? stride : 0), y - stride, 7, 3, "#292c34");
   r(c, x - 8, y - 18, 17, 14, color);
   r(c, x - 8, y - 18, 3, 13, "#00000018");
-  r(c, x - 11, y - 15 + (step % 2), 3, 9, color);
-  r(c, x + 9, y - 15, 3, 9, color);
-  r(c, x - 11, y - 7 + (step % 2), 3, 4, skin);
-  r(c, x + 9, y - 7, 3, 4, skin);
+  r(c, x - 11, y - 15 - stride, 3, 9, color);
+  r(c, x + 9, y - 15 + stride, 3, 9, color);
+  r(c, x - 11, y - 7 - stride, 3, 4, skin);
+  r(c, x + 9, y - 7 + stride, 3, 4, skin);
   r(c, x - 3, y - 21, 6, 5, skin);
   r(c, x - 8, y - 34, 17, 16, hair);
-  r(c, x - 7, y - 28, 15, 12, skin);
+  if (facing === "up") {
+    r(c, x - 8, y - 34, 17, 18, hair);
+    r(c, x - 6, y - 31, 12, 3, "#ffffff16");
+    return;
+  }
+  r(c, x - 7 + (side ? 3 * look : 0), y - 28, 15, 12, skin);
   r(c, x - 10, y - 31, 3, 12, hair);
   r(c, x - 7, y - 35, 13, 8, hair);
   r(c, x + 6, y - 32, 4, 7, hair);
-  r(c, x - 4, y - 25, 2, 2, "#34343a");
-  r(c, x + 3, y - 25, 2, 2, "#34343a");
-  r(c, x, y - 20, 3, 1, "#a77663");
-  if (id === "supervisor") {
+  if (side) {
+    r(c, x + look * 6, y - 25, 2, 2, "#34343a");
+    r(c, x + look * 8, y - 22, 3, 2, skin);
+  } else {
+    r(c, x - 4, y - 25, 2, 2, "#34343a");
+    r(c, x + 3, y - 25, 2, 2, "#34343a");
+    r(c, x, y - 20, 3, 1, "#a77663");
+  }
+  if (id === "supervisor" && !side) {
     r(c, x - 6, y - 27, 5, 4, "#504d4a");
     r(c, x + 1, y - 27, 5, 4, "#504d4a");
     r(c, x - 1, y - 26, 2, 1, "#504d4a");

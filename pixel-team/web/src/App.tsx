@@ -12,12 +12,16 @@ import {
   Code2,
   Coffee,
   Expand,
+  Eye,
+  EyeOff,
   Folder,
   Grid2X2,
   ListTodo,
   Loader2,
   MessageSquare,
   Minus,
+  Minimize2,
+  Moon,
   MoreHorizontal,
   Pause,
   Play,
@@ -26,13 +30,14 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Sun,
   Terminal,
   Users,
   X,
 } from "lucide-react";
 import Office, { Avatar } from "./Office";
 import { api, setCsrf } from "./api";
-import type { Agent, Studio } from "./types";
+import type { Agent, Provider, Studio } from "./types";
 import "./style.css";
 const now = (value: number) =>
   new Date(value * 1000).toLocaleTimeString("uz-UZ", {
@@ -57,9 +62,26 @@ const taskStatus: Record<string, string> = {
   new: "Navbatda",
   running: "Bajarilmoqda",
   review: "Ko‘rib chiqish",
+  done: "Yakunlandi",
   paused: "Pauzada",
   error: "Xatolik",
   cancelled: "Bekor qilingan",
+};
+const jobStatus: Record<string, string> = {
+  queued: "Navbatda",
+  running: "Ishlayapti",
+  done: "Javob tayyor",
+  paused: "Pauzada",
+  failed: "Xatolik",
+  cancelled: "Bekor qilingan",
+};
+const stepLabels: Record<string, string> = {
+  queued: "Navbatga olindi",
+  context: "Loyiha konteksti tayyorlanyapti",
+  request: "So‘rov provayderga yuborildi",
+  response: "Javob olindi",
+  saved: "Javob chatga saqlandi",
+  failed: "So‘rov yakunlanmadi",
 };
 type View = "office" | "team" | "tasks" | "settings";
 function PixelMark() {
@@ -144,6 +166,7 @@ function Modal({
 }
 function Login({ onLogin }: { onLogin: () => void }) {
   const [password, setPassword] = useState(""),
+    [showPassword, setShowPassword] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const login = async (e: FormEvent) => {
@@ -200,15 +223,27 @@ function Login({ onLogin }: { onLogin: () => void }) {
           </p>
           <form onSubmit={login}>
             <label htmlFor="password">Parol</label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoFocus
-            />
+            <div className="password-field">
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+              />
+              <button
+                type="button"
+                aria-label={
+                  showPassword ? "Parolni yashirish" : "Parolni ko‘rsatish"
+                }
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword(!showPassword)}
+              >
+                {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+            </div>
             <button className="primary full" disabled={busy}>
               {busy ? <Loader2 className="spin" size={18} /> : <PixelMark />}
               Ofisga kirish
@@ -228,6 +263,23 @@ function Login({ onLogin }: { onLogin: () => void }) {
   );
 }
 export default function App() {
+  const [theme, setTheme] = useState(
+    () =>
+      localStorage.getItem("pixel-theme") ||
+      (window.matchMedia("(prefers-color-scheme: light)").matches
+        ? "light"
+        : "dark"),
+  );
+  const [chatFocus, setChatFocus] = useState(false);
+  const themeAction = theme === "dark" ? "Yorug‘ rejim" : "Qorong‘i rejim";
+  const themeToggle = (
+    <IconButton
+      label={themeAction}
+      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+    >
+      {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+    </IconButton>
+  );
   const [auth, setAuth] = useState<boolean | null>(null),
     [data, setData] = useState<Studio | null>(null);
   const [project, setProject] = useState(
@@ -252,8 +304,22 @@ export default function App() {
     [sending, setSending] = useState(false);
   const [taskFilter, setTaskFilter] = useState("all"),
     [chatOpen, setChatOpen] = useState(() => window.innerWidth > 900);
-  const chatEnd = useRef<HTMLDivElement>(null),
-    officeRef = useRef<HTMLDivElement>(null);
+  const officeRef = useRef<HTMLDivElement>(null);
+  const chatStream = useRef<HTMLDivElement>(null);
+  const followChat = useRef(true);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("pixel-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    if (!chatFocus) return;
+    const exit = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]"))
+        setChatFocus(false);
+    };
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, [chatFocus]);
   useEffect(() => {
     api<{ authenticated: boolean; csrf_token: string }>("/api/auth/status")
       .then((s) => {
@@ -292,13 +358,21 @@ export default function App() {
   }, []);
   useEffect(() => {
     localStorage.setItem("pixel-project", project);
+    followChat.current = true;
   }, [project]);
   useEffect(() => {
     localStorage.setItem("pixel-motion", paused ? "paused" : "playing");
   }, [paused]);
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [data?.messages.length, chatTab]);
+    if (
+      chatOpen &&
+      followChat.current &&
+      chatTab === "chat" &&
+      chatStream.current
+    ) {
+      chatStream.current.scrollTop = chatStream.current.scrollHeight;
+    }
+  }, [data?.messages.at(-1)?.id, chatTab, chatOpen, chatFocus, project]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 5000);
@@ -311,18 +385,24 @@ export default function App() {
         <span>Ofis ochilmoqda…</span>
       </div>
     );
-  if (!auth) return <Login onLogin={() => setAuth(true)} />;
+  if (!auth)
+    return (
+      <>
+        <div className="login-theme">{themeToggle}</div>
+        <Login onLogin={() => setAuth(true)} />
+      </>
+    );
   const chosen = data?.agents.find((a) => a.id === selected),
     activeTasks = data?.tasks.filter((t) => t.status !== "cancelled") || [];
   const select = (id: string) => {
     setSelected(id === selected ? null : id);
-    if (window.matchMedia("(max-width: 900px)").matches && id !== selected)
-      setChatOpen(true);
+    if (id !== selected) setChatOpen(true);
   };
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!draft.trim() || sending) return;
     setSending(true);
+    followChat.current = true;
     try {
       await api("/api/messages", {
         method: "POST",
@@ -345,6 +425,26 @@ export default function App() {
       setToast((e as Error).message);
     }
   };
+  const complete = async (id: string) => {
+    try {
+      await api(`/api/tasks/${id}/complete`, { method: "POST" });
+      await refresh();
+      setToast("Vazifa yakunlandi.");
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  };
+  const changeTask = async (id: string, action: "pause" | "run") => {
+    try {
+      await api(`/api/tasks/${id}/${action}`, { method: "POST" });
+      await refresh();
+      setToast(
+        action === "pause" ? "Vazifa pauzada." : "Vazifa navbatga qo‘yildi.",
+      );
+    } catch (e) {
+      setToast((e as Error).message);
+    }
+  };
   const logout = async () => {
     try {
       await api("/api/auth/logout", { method: "POST" });
@@ -356,7 +456,7 @@ export default function App() {
   };
   return (
     <div
-      className={`app-shell ${chatOpen ? "mobile-chat-open" : "chat-collapsed"}`}
+      className={`app-shell ${chatOpen ? "mobile-chat-open" : "chat-collapsed"} ${chatFocus ? "chat-focus" : ""}`}
     >
       <aside className="rail">
         <button
@@ -446,6 +546,7 @@ export default function App() {
             </button>
           </div>
           <div className="topbar-right">
+            {themeToggle}
             <span className="local-badge">
               <span />
               {window.location.hostname === "127.0.0.1" ||
@@ -463,7 +564,10 @@ export default function App() {
             </span>
             <button
               className="mobile-chat-toggle"
-              onClick={() => setChatOpen(!chatOpen)}
+              onClick={() => {
+                if (chatOpen) setChatFocus(false);
+                setChatOpen(!chatOpen);
+              }}
               aria-label={chatOpen ? "Chatni yopish" : "Chatni ochish"}
             >
               {chatOpen ? <X size={20} /> : <MessageSquare size={20} />}
@@ -492,13 +596,21 @@ export default function App() {
                 <>
                   <section className="page-heading">
                     <div>
-                      <div className="eyebrow">YOUR LITTLE BIG TEAM</div>
                       <h1>
-                        Jamoangiz uchun keng ofis<span>.</span>
+                        Jamoa ofisi<span>.</span>
                       </h1>
                       <p>
-                        Besh ish stansiyasi, uchrashuv xonasi va dam olish
-                        zonasi.
+                        {
+                          data.agents.filter(
+                            (agent) => agent.status === "working",
+                          ).length
+                        }{" "}
+                        agent ishlayapti ·{" "}
+                        {
+                          data.jobs.filter((job) => job.status === "queued")
+                            .length
+                        }{" "}
+                        ish navbatda
                       </p>
                     </div>
                     <button
@@ -800,13 +912,38 @@ export default function App() {
                           >
                             {taskStatus[t.status] || t.status}
                           </span>
-                          {t.status !== "cancelled" ? (
+                          {t.status === "review" ? (
                             <IconButton
-                              label={`${t.title}ni bekor qilish`}
-                              onClick={() => void cancel(t.id)}
+                              label={`${t.title}ni yakunlash`}
+                              onClick={() => void complete(t.id)}
                             >
-                              <X size={15} />
+                              <Check size={16} />
                             </IconButton>
+                          ) : !["cancelled", "done"].includes(t.status) ? (
+                            <div className="task-actions">
+                              {["paused", "error"].includes(t.status) && (
+                                <IconButton
+                                  label={`${t.title}ni davom ettirish`}
+                                  onClick={() => void changeTask(t.id, "run")}
+                                >
+                                  <Play size={15} />
+                                </IconButton>
+                              )}
+                              {["new", "running"].includes(t.status) && (
+                                <IconButton
+                                  label={`${t.title}ni pauza qilish`}
+                                  onClick={() => void changeTask(t.id, "pause")}
+                                >
+                                  <Pause size={15} />
+                                </IconButton>
+                              )}
+                              <IconButton
+                                label={`${t.title}ni bekor qilish`}
+                                onClick={() => void cancel(t.id)}
+                              >
+                                <X size={15} />
+                              </IconButton>
+                            </div>
                           ) : (
                             <span />
                           )}
@@ -839,6 +976,8 @@ export default function App() {
               )}
               {view === "settings" && (
                 <Settings
+                  key={project}
+                  project={project}
                   data={data}
                   onSaved={async (text) => {
                     setToast(text);
@@ -862,12 +1001,24 @@ export default function App() {
                   <h2>Jamoa chati</h2>
                   <span>5</span>
                 </div>
-                <IconButton
-                  label="Chat haqida"
-                  onClick={() => setModal("help")}
-                >
-                  <MoreHorizontal size={19} />
-                </IconButton>
+                <div className="chat-header-actions">
+                  <IconButton
+                    label={
+                      chatFocus
+                        ? "Ofisga qaytish"
+                        : "Chatni to‘liq ekranga ochish"
+                    }
+                    onClick={() => setChatFocus(!chatFocus)}
+                  >
+                    {chatFocus ? <Minimize2 size={18} /> : <Expand size={18} />}
+                  </IconButton>
+                  <IconButton
+                    label="Chat haqida"
+                    onClick={() => setModal("help")}
+                  >
+                    <MoreHorizontal size={19} />
+                  </IconButton>
+                </div>
               </header>
               <div className="chat-tabs">
                 <button
@@ -883,33 +1034,43 @@ export default function App() {
                   Faollik <span>{data.events.length}</span>
                 </button>
               </div>
-              <div className="chat-stream">
+              <div
+                className="chat-stream"
+                ref={chatStream}
+                onScroll={() => {
+                  const stream = chatStream.current;
+                  if (stream && chatTab === "chat")
+                    followChat.current =
+                      stream.scrollHeight -
+                        stream.scrollTop -
+                        stream.clientHeight <
+                      120;
+                }}
+              >
                 {chatTab === "chat" ? (
                   <>
-                    <div className="chat-date">BUGUN</div>
-                    <div className="welcome-message">
-                      <div className="welcome-icon">
-                        <PixelMark />
+                    {!data.messages.length && (
+                      <div className="welcome-message">
+                        <div className="welcome-icon">
+                          <PixelMark />
+                        </div>
+                        <h3>Jamoaga yozing</h3>
+                        <p>
+                          Agentga to‘g‘ridan to‘g‘ri yozish uchun @developer
+                          yoki @qa deb boshlang.
+                        </p>
+                        <div className="tiny-team">
+                          {data.agents.map((a) => (
+                            <div
+                              key={a.id}
+                              style={{ background: a.color + "20" }}
+                            >
+                              <Avatar agent={a} size={22} />
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <h3>Birga yaxshiroq yaratamiz.</h3>
-                      <p>
-                        Bu jamoangizning umumiy suhbati. G‘oyangizni yozing,
-                        savol bering yoki yangi vazifa yarating.
-                      </p>
-                      <div className="tiny-team">
-                        {data.agents.map((a) => (
-                          <div
-                            key={a.id}
-                            style={{ background: a.color + "20" }}
-                          >
-                            <Avatar agent={a} size={22} />
-                          </div>
-                        ))}
-                      </div>
-                      <span className="welcome-caption">
-                        5 ta AI mutaxassis · 1 ta umumiy maqsad
-                      </span>
-                    </div>
+                    )}
                     {data.messages.length > 0 && (
                       <div className="chat-date">SUHBAT</div>
                     )}
@@ -945,19 +1106,23 @@ export default function App() {
                               {speaker && <span className="ai-chip">AI</span>}
                               <time>{now(m.created_at)}</time>
                             </header>
-                            <MessageText text={m.text} markdown={Boolean(speaker)} />
+                            <MessageText
+                              text={m.text}
+                              markdown={Boolean(speaker)}
+                            />
                           </div>
                         </div>
                       );
                     })}
-                    <div className="chat-system-note">
-                      <span className="idle-dot" />
-                      <span>
-                        {data.integrations.executor
-                          ? "DeepSeek ulangan. @developer, @qa yoki @security deb murojaat qiling. Javoblar umumiy chatda ko‘rinadi."
-                          : "AI chaqiruvlari o‘chirilgan yoki provayder ulanmagan. Xabarlaringiz saqlanadi."}
-                      </span>
-                    </div>
+                    {!data.integrations.executor && (
+                      <div className="chat-system-note">
+                        <span className="idle-dot" />
+                        <span>
+                          AI chaqiruvlari o‘chirilgan yoki provayder ulanmagan.
+                          Xabarlaringiz saqlanadi.
+                        </span>
+                      </div>
+                    )}
                     {data.jobs.some(
                       (j) => j.status === "queued" || j.status === "running",
                     ) && (
@@ -966,7 +1131,6 @@ export default function App() {
                         Agent javob tayyorlamoqda…
                       </div>
                     )}
-                    <div ref={chatEnd} />
                   </>
                 ) : (
                   <div className="activity-list">
@@ -987,6 +1151,9 @@ export default function App() {
               {chosen ? (
                 <AgentDetails
                   agent={chosen}
+                  providers={data.providers}
+                  jobs={data.jobs.filter((job) => job.agent_id === chosen.id)}
+                  steps={data.job_steps}
                   onClose={() => setSelected(null)}
                   onSaved={async () => {
                     setToast("Agent sozlamalari saqlandi.");
@@ -1014,6 +1181,25 @@ export default function App() {
                 </div>
               )}
               <form className="chat-compose" onSubmit={send}>
+                <div className="chat-roles" aria-label="Agentga murojaat">
+                  {data.agents
+                    .filter((a) => a.enabled)
+                    .map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => {
+                          setDraft(
+                            (value) =>
+                              `@${a.id} ${value.replace(/^@\w+\s*/, "")}`,
+                          );
+                          document.getElementById("chat-input")?.focus();
+                        }}
+                      >
+                        @{a.id}
+                      </button>
+                    ))}
+                </div>
                 <label className="sr-only" htmlFor="chat-input">
                   Jamoaga xabar
                 </label>
@@ -1091,8 +1277,8 @@ export default function App() {
               ochiladi.
             </p>
             <p>
-              Chat, loyihalar va vazifalar saqlanadi. DeepSeek matnli javoblar
-              va vazifa takliflarini tayyorlaydi. Telegram, GitHub va kodni
+              Chat, loyihalar va vazifalar saqlanadi. AI provayder matnli
+              javoblar va vazifa takliflarini tayyorlaydi. GitHub va kodni
               bajarish alohida bosqichda ulanadi.
             </p>
             <p>
@@ -1155,30 +1341,55 @@ function AgentCard({
 }
 function AgentDetails({
   agent,
+  providers,
+  jobs,
+  steps,
   onClose,
   onSaved,
 }: {
   agent: Agent;
+  providers: Provider[];
+  jobs: Studio["jobs"];
+  steps: Studio["job_steps"];
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [model, setModel] = useState(agent.model),
     [persona, setPersona] = useState(agent.persona),
+    [provider, setProvider] = useState(agent.provider_id),
+    [callLimit, setCallLimit] = useState(
+      agent.monthly_call_limit?.toString() ?? "",
+    ),
     [enabled, setEnabled] = useState(!!agent.enabled),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
     setModel(agent.model);
     setPersona(agent.persona);
+    setProvider(agent.provider_id);
+    setCallLimit(agent.monthly_call_limit?.toString() ?? "");
     setEnabled(!!agent.enabled);
-  }, [agent.id, agent.model, agent.persona, agent.enabled]);
+  }, [
+    agent.id,
+    agent.model,
+    agent.persona,
+    agent.enabled,
+    agent.monthly_call_limit,
+    agent.provider_id,
+  ]);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
       await api(`/api/agents/${agent.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ model, persona, enabled }),
+        body: JSON.stringify({
+          model,
+          persona,
+          enabled,
+          ...(provider !== agent.provider_id ? { provider_id: provider } : {}),
+          monthly_call_limit: callLimit ? Number(callLimit) : null,
+        }),
       });
       await onSaved();
       setError("");
@@ -1188,6 +1399,8 @@ function AgentDetails({
       setBusy(false);
     }
   };
+  const latest = jobs.find((job) => job.status === "running") || jobs[0];
+  const timeline = steps.filter((step) => step.job_id === latest?.id).reverse();
   return (
     <section className="agent-details">
       <header>
@@ -1204,13 +1417,61 @@ function AgentDetails({
           <X size={15} />
         </IconButton>
       </header>
+      <div className="agent-timeline" aria-label="Agent ish bosqichlari">
+        <strong>Ish bosqichlari</strong>
+        {latest ? (
+          <>
+            <span className={`job-status ${latest.status}`}>
+              {jobStatus[latest.status] || latest.status}
+            </span>
+            <ol>
+              {timeline.map((step, i) => (
+                <li key={i}>
+                  <span>{stepLabels[step.step] || step.step}</span>
+                  <time>{now(step.created_at)}</time>
+                </li>
+              ))}
+            </ol>
+            {latest.error_code && (
+              <small>
+                {latest.error_code === "output_limit"
+                  ? "Javob limitga sig‘madi."
+                  : `Sabab: ${latest.error_code}`}
+              </small>
+            )}
+          </>
+        ) : (
+          <p className="secondary">Bu loyihada ish hali boshlanmagan.</p>
+        )}
+      </div>
       <form onSubmit={save}>
+        <label>
+          Provayder
+          <select
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value);
+              setModel("");
+            }}
+          >
+            {providers
+              .filter((p) => p.configured || p.id === agent.provider_id)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
+        </label>
         <label>
           Model
           <input
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="Model ID"
+            placeholder={
+              providers.find((p) => p.id === provider)?.model ||
+              "Provayderning standart modeli"
+            }
             maxLength={160}
           />
         </label>
@@ -1221,6 +1482,17 @@ function AgentDetails({
             onChange={(e) => setPersona(e.target.value)}
             placeholder="Masalan: o‘zbekcha, qisqa va aniq javob ber."
             maxLength={2000}
+          />
+        </label>
+        <label>
+          Oylik so‘rov limiti
+          <input
+            type="number"
+            min={1}
+            max={10000}
+            placeholder="Umumiy limit"
+            value={callLimit}
+            onChange={(e) => setCallLimit(e.target.value)}
           />
         </label>
         <div className="agent-save">
@@ -1382,26 +1654,92 @@ function ProjectModal({
   );
 }
 function Settings({
+  project,
   data,
   onSaved,
 }: {
+  project: string;
   data: Studio;
   onSaved: (message: string) => Promise<void>;
 }) {
+  const [providerId, setProviderId] = useState("deepseek");
+  const provider = data.providers.find((p) => p.id === providerId);
+  const [customId, setCustomId] = useState("");
+  const [providerName, setProviderName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
   const [key, setKey] = useState(""),
-    [model, setModel] = useState(data.integrations.model),
+    [model, setModel] = useState(provider?.model ?? ""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [testMessage, setTestMessage] = useState("");
+  const [testing, setTesting] = useState(false);
+  const pickProvider = (id: string) => {
+    const picked = data.providers.find((p) => p.id === id);
+    setProviderId(id);
+    setProviderName(picked?.name ?? "");
+    setBaseUrl(picked?.base_url ?? "");
+    setModel(picked?.model ?? "");
+    setKey("");
+    setError("");
+    setTestMessage("");
+  };
+  const testConnection = async () => {
+    setTesting(true);
+    setTestMessage("");
+    try {
+      const result = await api<{
+        model: string;
+        latency_ms: number;
+        model_available: boolean;
+      }>("/api/providers/" + providerId + "/test", { method: "POST" });
+      setTestMessage(
+        result.model_available
+          ? `${result.model} mavjud · ${result.latency_ms} ms`
+          : `${result.model} katalogda topilmadi.`,
+      );
+    } catch (e) {
+      setTestMessage((e as Error).message);
+    } finally {
+      setTesting(false);
+    }
+  };
+  const [memory, setMemory] = useState(data.project_memory);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryError, setMemoryError] = useState("");
+  const saveMemory = async (e: FormEvent) => {
+    e.preventDefault();
+    setMemoryBusy(true);
+    setMemoryError("");
+    try {
+      await api(`/api/projects/${encodeURIComponent(project)}/memory`, {
+        method: "PUT",
+        body: JSON.stringify({ text: memory }),
+      });
+      await onSaved("Loyiha xotirasi saqlandi.");
+    } catch (e) {
+      setMemoryError((e as Error).message);
+    } finally {
+      setMemoryBusy(false);
+    }
+  };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      await api("/api/provider", {
-        method: "POST",
-        body: JSON.stringify({ api_key: key, model }),
+      const id = providerId === "new" ? customId.trim() : providerId;
+      await api("/api/providers/" + encodeURIComponent(id), {
+        method: "PUT",
+        body: JSON.stringify({
+          api_key: key,
+          model,
+          name: providerName,
+          base_url: baseUrl,
+        }),
       });
+      setProviderId(id);
       setKey("");
-      await onSaved("DeepSeek sozlamalari shifrlanib saqlandi.");
+      setError("");
+      await onSaved("Provayder saqlandi.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1425,27 +1763,77 @@ function Settings({
             <Code2 size={24} />
           </div>
           <div>
-            <h2>DeepSeek</h2>
-            <p>Jamoaning asosiy AI provayderi</p>
+            <h2>AI provayderlar</h2>
+            <p>Har bir agent uchun provayderni alohida tanlash mumkin.</p>
           </div>
-          <span className={`tag ${data.integrations.provider ? "" : "muted"}`}>
-            {data.integrations.provider ? "Sozlangan" : "Ulanmagan"}
+          <span className={`tag ${provider?.configured ? "" : "muted"}`}>
+            {provider?.configured ? "Sozlangan" : "Ulanmagan"}
           </span>
         </header>
         <form onSubmit={save}>
+          <label>
+            Provayder
+            <select
+              value={providerId}
+              onChange={(e) => pickProvider(e.target.value)}
+            >
+              {data.providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="new">Yangi provayder qo‘shish</option>
+            </select>
+          </label>
+          {providerId === "new" && (
+            <label>
+              Provayder ID
+              <input
+                required
+                value={customId}
+                maxLength={32}
+                pattern="[a-z][a-z0-9-]{0,31}"
+                onChange={(e) => setCustomId(e.target.value)}
+                placeholder="Masalan, openrouter"
+              />
+            </label>
+          )}
+          {providerId !== "deepseek" && (
+            <>
+              <label>
+                Provayder nomi
+                <input
+                  value={providerName}
+                  maxLength={60}
+                  onChange={(e) => setProviderName(e.target.value)}
+                />
+              </label>
+              <label>
+                OpenAI-compatible Base URL
+                <input
+                  type="url"
+                  required
+                  value={baseUrl}
+                  maxLength={250}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                  placeholder="https://openrouter.ai/api/v1"
+                />
+              </label>
+            </>
+          )}
           <label>
             API kaliti
             <input
               type="password"
               autoComplete="off"
               placeholder={
-                data.integrations.provider
+                provider?.configured
                   ? "•••••••• (o‘zgartirish uchun yangi kalit)"
-                  : "DeepSeek API kaliti"
+                  : "Provayder API kaliti"
               }
               value={key}
               onChange={(e) => setKey(e.target.value)}
-              required={!data.integrations.provider}
+              required={!provider?.configured}
             />
           </label>
           <label>
@@ -1468,12 +1856,74 @@ function Settings({
             <Check size={16} />
             {busy ? "Saqlanmoqda…" : "Sozlamalarni saqlash"}
           </button>
+          <button
+            type="button"
+            className="secondary-button provider-check"
+            disabled={testing || !provider?.configured}
+            onClick={() => void testConnection()}
+          >
+            {testing ? "Tekshirilmoqda…" : "Ulanishni tekshirish"}
+          </button>
+          {testMessage && (
+            <p className="secondary" role="status">
+              {testMessage}
+            </p>
+          )}
         </form>
       </div>
       <LimitsForm data={data} onSaved={onSaved} />
+      <section className="settings-card limits-card">
+        <h2>Loyiha xotirasi</h2>
+        <p className="secondary">
+          Serverdagi loyiha tavsifi{" "}
+          {data.project_brief_connected ? "ulangan" : "ulanmagan"}.
+        </p>
+        <form onSubmit={saveMemory}>
+          <label>
+            Agent bilishi kerak bo‘lgan faktlar va kelishuvlar
+            <textarea
+              rows={4}
+              maxLength={800}
+              value={memory}
+              onChange={(e) => setMemory(e.target.value)}
+            />
+          </label>
+          {memoryError && <p className="form-error">{memoryError}</p>}
+          <button className="primary" disabled={memoryBusy}>
+            Xotirani saqlash
+          </button>
+        </form>
+      </section>
+      <section className="settings-card limits-card telegram-card">
+        <h2>Telegram</h2>
+        <p className="secondary">
+          {data.integrations.telegram_status.connected
+            ? "Guruh ulangan"
+            : data.integrations.telegram_status.configured
+              ? "Ulanish kutilmoqda"
+              : "Sozlanmagan"}{" "}
+          · {data.integrations.telegram_status.bots}/5 bot tokeni · Ovoz{" "}
+          {data.integrations.telegram_status.voice
+            ? "sozlangan"
+            : "sozlanmagan"}
+        </p>
+        {data.attachments.length > 0 && (
+          <ul className="attachment-list">
+            {data.attachments.map((file) => (
+              <li key={file.id}>
+                <a
+                  href={`/api/projects/${encodeURIComponent(project)}/attachments/${file.id}`}
+                >
+                  {file.name}
+                </a>
+                <span>{Math.ceil(file.size / 1024)} KB</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <div className="integration-grid">
         {[
-          ["Telegram", "5 ta bot va yagona guruh"],
           ["GitHub", "Branch, PR va CI natijalari"],
           ["Kod ijrosi", "Cheklangan ish maydoni va bajariladigan testlar"],
         ].map(([title, description]) => (
@@ -1538,6 +1988,29 @@ function LimitsForm({
           />
           Yangi pulli AI chaqiruvlariga ruxsat
         </label>
+        <p className="secondary">
+          Prompt cache: {data.usage.cached_tokens.toLocaleString()} /{" "}
+          {data.usage.input_tokens.toLocaleString()} kirish tokeni
+        </p>
+        {data.usage.by_agent.length > 0 && (
+          <ul className="attachment-list">
+            {data.usage.by_agent.map((agent) => (
+              <li key={agent.agent_id + ":" + agent.provider_id}>
+                <strong>
+                  {data.agents.find((a) => a.id === agent.agent_id)?.name ||
+                    agent.agent_id}
+                </strong>
+                <span>
+                  {data.providers.find((p) => p.id === agent.provider_id)
+                    ?.name || agent.provider_id}{" "}
+                  · {agent.calls} so‘rov ·{" "}
+                  {(agent.input_tokens + agent.output_tokens).toLocaleString()}{" "}
+                  token · {agent.cached_tokens.toLocaleString()} cache
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="limits-grid">
           <label>
             Oylik so‘rov limiti

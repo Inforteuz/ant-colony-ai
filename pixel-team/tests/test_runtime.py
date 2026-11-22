@@ -84,10 +84,19 @@ def test_actual_role_reply_and_measured_usage(tmp_path, password_hash):
         assert "QA Engineer" in system
         assert "Respond in final form only" in system
         assert "Public URL: http://127.0.0.1:8090" in system
-        assert calls[0]["max_tokens"] == 512
+        assert calls[0]["max_tokens"] == 192
+        assert calls[0]["thinking"] == {"type": "disabled"}
+        assert data["usage"]["cached_tokens"] == 3
         assert data["usage"]["calls"] == 1 and data["usage"]["tokens"] == 20
         assert data["usage"]["cost"] is None
         assert data["jobs"][0]["status"] == "done"
+        assert [step["step"] for step in reversed(data["job_steps"])] == [
+            "queued",
+            "context",
+            "request",
+            "response",
+            "saved",
+        ]
 
 
 def test_monthly_call_stop_prevents_second_remote_request(tmp_path, password_hash):
@@ -182,7 +191,10 @@ def test_common_reasoning_wrappers_are_not_saved_as_chat():
         "Final Answer:\n**Aniq javob**"
     )
     assert clean_response_text(raw) == "**Aniq javob**"
-    assert clean_response_text("Qisqa javob.\n\n### Tahlil\nIchki mulohaza") == "Qisqa javob."
+    assert (
+        clean_response_text("Qisqa javob.\n\n### Tahlil\nIchki mulohaza")
+        == "Qisqa javob."
+    )
     assert clean_response_text("Analysis:\nprivate reasoning") == ""
 
 
@@ -202,7 +214,9 @@ def test_reasoning_without_final_answer_is_rejected(tmp_path, password_hash):
             client, lambda s: any(j["status"] == "failed" for j in s["jobs"])
         )
         assert data["jobs"][0]["error_code"] == "reasoning_only_response"
-        assert not any(message["sender"] == "supervisor" for message in data["messages"])
+        assert not any(
+            message["sender"] == "supervisor" for message in data["messages"]
+        )
 
 
 def test_task_proposal_goes_to_review_never_claimed_done(tmp_path, password_hash):
@@ -332,3 +346,55 @@ def test_colleague_history_cannot_impersonate_assigned_agent(
         assert "Actual task requirements" in messages[-1]["content"]
     else:
         assert any("Context from colleague qa" in m["content"] for m in messages)
+
+
+def test_custom_provider_is_selected_without_deepseek_payload_or_secret_leak(
+    tmp_path, password_hash
+):
+    calls = []
+
+    def handler(request):
+        assert request.url.host == "openrouter.ai"
+        assert request.headers["Authorization"] == "Bearer only-for-alternate"
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "other-model"}]})
+        body = json.loads(request.content)
+        assert body["model"] == "other-model" and "thinking" not in body
+        calls.append(body)
+        return response()
+
+    with running(tmp_path, password_hash, handler) as (client, _):
+        path = "/api/providers/alternate"
+        config = {
+            "name": "Alternative",
+            "api_key": "only-for-alternate",
+            "model": "other-model",
+        }
+        assert (
+            client.put(
+                path, json={**config, "base_url": "https://127.0.0.1/v1"}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.put(
+                path, json={**config, "base_url": "https://openrouter.ai/api/v1"}
+            ).status_code
+            == 200
+        )
+        assert client.post(path + "/test").json()["model_available"] is True
+        assert (
+            client.patch(
+                "/api/agents/qa", json={"provider_id": "alternate"}
+            ).status_code
+            == 200
+        )
+        assert client.post(
+            "/api/messages", json={"project_id": "default", "text": "@qa Salom"}
+        ).json()["queued"]
+        snapshot = wait_for(
+            client, lambda state: any(m["sender"] == "qa" for m in state["messages"])
+        )
+        assert len(calls) == 1
+        assert "only-for-alternate" not in json.dumps(snapshot)
+        assert {p["id"] for p in snapshot["providers"]} == {"alternate", "deepseek"}

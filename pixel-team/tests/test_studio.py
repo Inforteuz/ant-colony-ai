@@ -241,3 +241,13 @@ def test_whitespace_model_cannot_save_credentials(studio):
     )
     assert response.status_code == 422
     assert app.state.db.setting("provider") is None
+
+
+def test_project_source_reads_only_published_brief(tmp_path):
+    from backend.project_source import project_brief
+
+    (tmp_path / "default.md").write_text("Frontend uses React.")
+    (tmp_path / "separate.md").symlink_to(tmp_path / "default.md")
+    assert project_brief(tmp_path, "default") == "Frontend uses React."
+    assert project_brief(tmp_path, "separate") == ""
+    assert project_brief(tmp_path, "../default") == ""

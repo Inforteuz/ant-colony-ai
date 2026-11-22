@@ -5,19 +5,24 @@ import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from cryptography.fernet import Fernet
+from cryptography.fernet import InvalidToken
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
-from .llm_runtime import TextRuntime, DEFAULT_LIMITS
+from .llm_runtime import TextRuntime
+from .project_source import project_brief
+from .providers import PROVIDER_ID, validate_endpoint
 from .security import AuthStore, OwnerAccessMiddleware, SecuritySettings, auth_router
+from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env", override=False)
@@ -25,6 +30,10 @@ load_dotenv(ROOT / ".env", override=False)
 
 class ProjectInput(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+
+
+class ProjectMemory(BaseModel):
+    text: str = Field(default="", max_length=800)
 
 
 class MessageInput(BaseModel):
@@ -43,11 +52,15 @@ class AgentInput(BaseModel):
     model: str = Field(default="", max_length=160)
     persona: str = Field(default="", max_length=2000)
     enabled: bool = True
+    monthly_call_limit: int | None = Field(default=None, ge=1, le=10000)
+    provider_id: str | None = Field(default=None, max_length=32)
 
 
 class ProviderInput(BaseModel):
     api_key: str = Field(default="", max_length=2000)
     model: str = Field(min_length=1, max_length=160)
+    name: str = Field(default="", max_length=60)
+    base_url: str = Field(default="", max_length=250)
 
 
 class LimitsInput(BaseModel):
@@ -57,7 +70,9 @@ class LimitsInput(BaseModel):
     max_output_tokens: int = Field(default=512, ge=64, le=4096)
 
 
-def create_app(data_dir=None, password_hash=None, llm_transport=None):
+def create_app(
+    data_dir=None, password_hash=None, llm_transport=None, telegram_transport=None
+):
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
     db = Database(data / "team.sqlite3")
     auth = AuthStore(data / "auth.sqlite3")
@@ -73,11 +88,13 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
     async def lifespan(app):
         await runtime.start()
         try:
+            await telegram.start()
             yield
         finally:
+            await telegram.stop()
             await runtime.stop()
 
-    app = FastAPI(title="Pixel Team", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Pixel Team", version="0.4.0", lifespan=lifespan)
     app.state.db = db
     app.include_router(auth_router(settings, auth, ROOT / "web/dist"))
     app.add_middleware(OwnerAccessMiddleware, settings=settings, store=auth)
@@ -113,9 +130,12 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
             "public_url": settings.public_url,
             "server_host": os.getenv("PIXEL_SERVER_HOST", ""),
             "server_ip": os.getenv("PIXEL_SERVER_IP", ""),
+            "briefs_dir": os.getenv("PIXEL_PROJECT_BRIEFS_DIR", ""),
         },
     )
     app.state.runtime = runtime
+    telegram = TelegramBridge(db, runtime, telegram_transport)
+    app.state.telegram = telegram
     app.router.routes[:] = [
         route
         for route in app.router.routes
@@ -133,6 +153,7 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
                 bool(settings.password_hash)
                 and runtime.worker is not None
                 and not runtime.worker.done()
+                and all(not task.done() for task in telegram.tasks)
             )
         except Exception:
             healthy = False
@@ -144,20 +165,30 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
     def studio(project_id: str = "default"):
         project_exists(project_id)
         snapshot = db.snapshot(project_id)
+        agent_limits = db.setting("agent_call_limits", {})
+        for agent in snapshot["agents"]:
+            agent["monthly_call_limit"] = agent_limits.get(agent["id"])
+            agent["provider_id"] = runtime.provider_for(agent["id"])
         provider = db.setting("provider", {})
         return {
             **snapshot,
             "integrations": {
                 "provider": bool(provider.get("encrypted_key")),
                 "model": provider.get("model", ""),
-                "telegram": False,
+                "telegram": telegram.connected,
+                "telegram_status": telegram.state(),
                 "github": False,
                 "executor": runtime.enabled(),
             },
             "usage": runtime.usage(),
+            "providers": runtime.providers.public(),
+            "project_memory": db.setting(f"memory:{project_id}", ""),
+            "project_brief_connected": bool(
+                project_brief(runtime.deployment.get("briefs_dir"), project_id)
+            ),
             "limits": runtime.limits(),
             "runtime": runtime.deployment_info(),
-            "version": "0.3.0",
+            "version": "0.4.0",
         }
 
     @app.post("/api/projects", status_code=201)
@@ -174,6 +205,51 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
                 conn, "project_created", f"“{name}” loyihasi yaratildi.", project_id
             )
         return {"id": project_id, "name": name}
+
+    @app.put("/api/projects/{project_id}/memory")
+    def save_memory(project_id: str, payload: ProjectMemory):
+        project_exists(project_id)
+        db.save_setting(f"memory:{project_id}", payload.text.strip())
+        return {"saved": True}
+
+    @app.get("/api/projects/{project_id}/attachments/{attachment_id}")
+    def download_attachment(project_id: str, attachment_id: int):
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT content,name FROM telegram_attachments WHERE project_id=? AND id=?",
+                (project_id, attachment_id),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Fayl topilmadi")
+        return Response(
+            row["content"],
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['name'], safe='')}",
+            },
+        )
+
+    @app.post("/api/tasks/{task_id}/complete")
+    def complete_task(task_id: str):
+        with db.connect() as conn:
+            task = conn.execute(
+                "SELECT project_id FROM tasks WHERE id=? AND status='review'",
+                (task_id,),
+            ).fetchone()
+            if task is None:
+                raise HTTPException(
+                    409, "Faqat ko‘rib chiqilayotgan vazifani yakunlash mumkin"
+                )
+            changed = conn.execute(
+                "UPDATE tasks SET status='done',updated_at=? WHERE id=? AND status='review'",
+                (time.time(), task_id),
+            ).rowcount
+            if not changed:
+                raise HTTPException(409, "Vazifa holati o‘zgardi")
+            db.event(
+                conn, "task_approved", "Egasi vazifani yakunladi.", task["project_id"]
+            )
+        return {"status": "done"}
 
     @app.post("/api/messages", status_code=201)
     def message(payload: MessageInput):
@@ -262,6 +338,8 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
                 raise HTTPException(404, "Vazifa topilmadi")
             if task["status"] == "cancelled":
                 return {"status": "cancelled"}
+            if task["status"] == "done":
+                raise HTTPException(409, "Yakunlangan vazifani bekor qilib bo‘lmaydi")
             conn.execute(
                 "UPDATE tasks SET status=?,updated_at=? WHERE id=?",
                 ("cancelled", time.time(), task_id),
@@ -274,6 +352,35 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
             )
         runtime.cancel_task(task_id)
         return {"status": "cancelled"}
+
+    @app.post("/api/tasks/{task_id}/pause")
+    async def pause_task(task_id: str):
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            task = conn.execute(
+                "SELECT status,project_id FROM tasks WHERE id=?", (task_id,)
+            ).fetchone()
+            if not task:
+                raise HTTPException(404, "Vazifa topilmadi")
+            if task["status"] not in ("new", "running", "paused"):
+                raise HTTPException(409, "Bu vazifani pauzaga qo‘yib bo‘lmaydi")
+            conn.execute(
+                "UPDATE tasks SET status='paused',updated_at=? WHERE id=?",
+                (time.time(), task_id),
+            )
+            conn.execute(
+                "UPDATE jobs SET status='paused',error_code='owner_pause',updated_at=? "
+                "WHERE source_kind='task' AND reference_id=? AND status IN ('queued','running')",
+                (time.time(), task_id),
+            )
+            db.event(
+                conn,
+                "task_paused",
+                "Egasi vazifani pauzaga qo‘ydi.",
+                task["project_id"],
+            )
+        # A submitted paid request may still be billed. Its result is discarded.
+        return {"status": "paused"}
 
     @app.post("/api/limits")
     def update_limits(payload: LimitsInput):
@@ -288,17 +395,24 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
         return {"saved": True}
 
     @app.post("/api/tasks/{task_id}/run")
-    def retry_task(task_id: str):
-        if not runtime.enabled():
-            raise HTTPException(
-                409, "AI provayderi ulanmagan yoki chaqiruvlar to‘xtatilgan"
-            )
+    async def retry_task(task_id: str):
         with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             task = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not task:
                 raise HTTPException(404, "Vazifa topilmadi")
             if task["status"] not in ("new", "paused", "error"):
                 raise HTTPException(409, "Bu vazifani hozir qayta boshlash mumkin emas")
+            if not runtime.enabled(task["agent_id"]):
+                raise HTTPException(
+                    409, "Agent provayderi ulanmagan yoki chaqiruvlar o‘chiq"
+                )
+            job = conn.execute(
+                "SELECT id FROM jobs WHERE source_kind='task' AND reference_id=?",
+                (task_id,),
+            ).fetchone()
+            if job and job["id"] in runtime.active:
+                raise HTTPException(409, "Avvalgi so‘rov hali tugamadi. Biroz kuting.")
             runtime.queue(conn, task["project_id"], task["agent_id"], "task", task_id)
             conn.execute(
                 "UPDATE jobs SET status='queued',error_code=NULL,updated_at=? WHERE source_kind='task' AND reference_id=? AND status IN ('paused','failed')",
@@ -312,6 +426,10 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
 
     @app.patch("/api/agents/{agent_id}")
     def update_agent(agent_id: str, payload: AgentInput):
+        if payload.provider_id and not runtime.providers.configuration(
+            payload.provider_id
+        ).get("encrypted_key"):
+            raise HTTPException(422, "Avval provayderni sozlang")
         with db.connect() as conn:
             result = conn.execute(
                 "UPDATE agents SET model=?,persona=?,enabled=? WHERE id=?",
@@ -319,14 +437,44 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
             )
             if not result.rowcount:
                 raise HTTPException(404, "Agent topilmadi")
+            if payload.provider_id is not None:
+                conn.execute(
+                    "INSERT INTO settings VALUES ('agent_providers','{}') ON CONFLICT(key) DO NOTHING"
+                )
+                conn.execute(
+                    "UPDATE settings SET value=json_set(value,?,?) WHERE key='agent_providers'",
+                    (f"$.{agent_id}", payload.provider_id or "deepseek"),
+                )
+            if "monthly_call_limit" in payload.model_fields_set:
+                conn.execute(
+                    "INSERT INTO settings VALUES ('agent_call_limits','{}') ON CONFLICT(key) DO NOTHING"
+                )
+                conn.execute(
+                    "UPDATE settings SET value=json_set(value,?,?) WHERE key='agent_call_limits'",
+                    (f"$.{agent_id}", payload.monthly_call_limit),
+                )
             db.event(conn, "agent_updated", f"{agent_id} sozlamalari saqlandi.")
         return {"saved": True}
 
     @app.post("/api/provider")
-    def save_provider(payload: ProviderInput):
+    def save_default_provider(payload: ProviderInput):
+        return save_provider(payload, "deepseek")
+
+    @app.put("/api/providers/{provider_id}")
+    def save_provider(payload: ProviderInput, provider_id: str):
+        if provider_id == "new" or not PROVIDER_ID.fullmatch(provider_id):
+            raise HTTPException(422, "Provayder ID noto‘g‘ri")
         if not payload.model.strip():
             raise HTTPException(422, "Model ID bo‘sh bo‘lishi mumkin emas")
-        old = db.setting("provider", {})
+        old = runtime.providers.configuration(provider_id)
+        endpoint = old.get("base_url")
+        if provider_id != "deepseek":
+            try:
+                endpoint = validate_endpoint(payload.base_url.strip())
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            if old and old.get("base_url") != endpoint and not payload.api_key.strip():
+                raise HTTPException(422, "Manzil o‘zgarsa yangi API kalitini kiriting")
         encrypted = (
             provider_cipher.encrypt(payload.api_key.strip().encode()).decode()
             if payload.api_key.strip()
@@ -335,21 +483,56 @@ def create_app(data_dir=None, password_hash=None, llm_transport=None):
         if not encrypted:
             raise HTTPException(422, "API kalitini kiriting")
         db.save_setting(
-            "provider",
+            "provider" if provider_id == "deepseek" else f"provider:{provider_id}",
             {
+                "id": provider_id,
                 "encrypted_key": encrypted,
                 "model": payload.model.strip(),
-                "name": "DeepSeek",
+                "name": "DeepSeek"
+                if provider_id == "deepseek"
+                else payload.name.strip() or provider_id,
+                "adapter": "deepseek"
+                if provider_id == "deepseek"
+                else "openai-compatible",
+                "base_url": endpoint,
             },
         )
         with db.connect() as conn:
             db.event(
-                conn, "provider_saved", "DeepSeek konfiguratsiyasi shifrlanib saqlandi."
+                conn,
+                "provider_saved",
+                f"{provider_id} konfiguratsiyasi shifrlanib saqlandi.",
             )
         return {
             "saved": True,
             "connected": False,
             "message": "Konfiguratsiya saqlandi; tarmoq tekshiruvi bajarilmadi.",
+        }
+
+    @app.post("/api/provider/test")
+    async def test_default_provider():
+        return await test_provider("deepseek")
+
+    @app.post("/api/providers/{provider_id}/test")
+    async def test_provider(provider_id: str):
+        provider = runtime.providers.configuration(provider_id)
+        if not provider.get("encrypted_key"):
+            raise HTTPException(409, "Avval API kalitini saqlang")
+        started = time.monotonic()
+        try:
+            connection = runtime.providers.connection(provider, provider["model"])
+            models = await connection.models()
+        except httpx.HTTPStatusError as error:
+            raise HTTPException(
+                502, f"Provayder HTTP {error.response.status_code}"
+            ) from None
+        except (httpx.HTTPError, InvalidToken, ValueError, KeyError, TypeError):
+            raise HTTPException(502, "Provayder katalogiga ulanib bo‘lmadi") from None
+        return {
+            "reachable": True,
+            "model": provider["model"],
+            "model_available": provider["model"] in models,
+            "latency_ms": round((time.monotonic() - started) * 1000),
         }
 
     @app.get("/")

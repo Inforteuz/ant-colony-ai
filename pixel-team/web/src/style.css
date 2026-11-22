@@ -1427,7 +1427,7 @@ button:hover:not(:disabled) {
 .task-table-head,
 .task-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 100px 95px 28px;
+  grid-template-columns: minmax(0, 1fr) 100px 95px 56px;
   align-items: center;
   gap: 14px;
   padding: 13px 17px;
@@ -2076,7 +2076,7 @@ button:hover:not(:disabled) {
   }
   .task-table-head,
   .task-row {
-    grid-template-columns: minmax(0, 1fr) 100px 95px 28px;
+    grid-template-columns: minmax(0, 1fr) 100px 95px 56px;
   }
   .task-table-head > span:nth-child(2),
   .task-row > span:nth-child(2) {
@@ -2356,7 +2356,7 @@ button:hover:not(:disabled) {
   }
   .task-table-head,
   .task-row {
-    grid-template-columns: minmax(0, 1fr) 76px 22px;
+    grid-template-columns: minmax(0, 1fr) 76px 53px;
     gap: 7px;
     padding: 12px 8px;
   }
@@ -2577,4 +2577,301 @@ button:hover:not(:disabled) {
   .mobile-chat-toggle {
     padding: 5px;
   }
+}
+
+.chat-compose > .chat-roles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 5px;
+  border-bottom: 1px solid #323c3b;
+  padding: 8px 10px;
+}
+.chat-roles button {
+  padding: 3px 6px;
+  background: #28352e;
+  border: 1px solid #3d4d41;
+  color: #cee4c8;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.chat-stream {
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.chat-stream .welcome-message {
+  margin-top: 25px;
+}
+.telegram-card > p {
+  margin-top: 10px;
+}
+.attachment-list {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.attachment-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.attachment-list a {
+  color: var(--green);
+}
+.attachment-list li span {
+  color: var(--muted);
+}
+@media (max-height: 720px) {
+  .chat-compose textarea {
+    min-height: 54px;
+    height: 54px;
+  }
+  .chat-panel .integration-note {
+    display: none;
+  }
+}
+.provider-check {
+  margin: 5px 0 0 8px;
+}
+.provider-check + [role="status"] {
+  margin-top: 10px;
+}
+.task-row > .task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.password-field {
+  position: relative;
+}
+.password-field input {
+  padding-right: 46px;
+}
+.password-field button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  width: 42px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.login-theme {
+  position: fixed;
+  z-index: 2;
+  top: 20px;
+  right: 20px;
+}
+.chat-panel-head > .chat-header-actions {
+  gap: 5px;
+}
+.chat-focus .main-content {
+  display: none;
+}
+.app-shell.chat-focus .chat-panel {
+  display: flex;
+  position: relative;
+  inset: auto;
+  flex: 1;
+  width: auto;
+  border-left: 0;
+  box-shadow: none;
+  max-width: none;
+}
+.chat-focus .chat-panel > :not(.chat-panel-head) {
+  width: min(100%, 900px);
+  margin-inline: auto;
+}
+.chat-focus .chat-stream {
+  padding-inline: clamp(16px, 3vw, 40px);
+}
+.chat-focus .chat-compose {
+  width: min(calc(100% - 28px), 820px) !important;
+}
+.chat-focus .message p {
+  font-size: 15px;
+}
+.chat-focus .agent-details {
+  max-height: 36%;
+}
+.agent-timeline {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 11px;
+}
+.agent-timeline ol {
+  list-style: none;
+  padding: 0 0 0 5px;
+  margin: 7px 0 2px;
+  border-left: 1px solid var(--line);
+}
+.agent-timeline li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 0 5px 10px;
+}
+.agent-timeline li::before {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  background: var(--green);
+  border-radius: 50%;
+  left: -3px;
+  top: 10px;
+}
+.agent-timeline time,
+.agent-timeline small {
+  color: var(--muted);
+}
+.job-status {
+  display: inline-block;
+  margin-left: 7px;
+  color: var(--muted);
+}
+.job-status.running {
+  color: var(--green);
+}
+.chat-panel,
+.agent-timeline,
+.modal[open] {
+  animation: ui-reveal 180ms ease-out;
+}
+@keyframes ui-reveal {
+  from {
+    opacity: 0.6;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-panel,
+  .agent-timeline,
+  .modal[open] {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .chat-focus .rail {
+    display: none;
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  color: #202b2a;
+  background: #eef2ee;
+  --bg: #eef2ee;
+  --panel: #fbfcfa;
+  --line: #cbd6cd;
+  --muted: #4b6158;
+  --green: #386d51;
+}
+[data-theme="light"] :is(.rail, .topbar, .chat-panel, .login-form-area) {
+  background: #fafcf8;
+  color: #22372e;
+}
+[data-theme="light"]
+  :is(
+    .settings-card,
+    .task-table-head,
+    .task-row,
+    .agent-card,
+    .agent-details,
+    .team-profile,
+    .integration-card,
+    .office-panel,
+    .modal,
+    .chat-compose,
+    .chat-system-note,
+    .task-card
+  ) {
+  background: #f6faf5;
+  border-color: var(--line);
+  color: #253d32;
+}
+[data-theme="light"]
+  :is(
+    input,
+    textarea,
+    select,
+    .secondary-button,
+    .small-plus,
+    .mobile-chat-toggle,
+    .chat-roles button,
+    .chat-tabs button.active
+  ) {
+  background-color: #eaf1e8;
+  color: #274737;
+  border-color: #bacdbd;
+}
+[data-theme="light"]
+  :is(
+    .message p,
+    .message-markdown,
+    .message-markdown strong,
+    .message-markdown h1,
+    .message-markdown h2,
+    .message-markdown h3,
+    .activity-item p,
+    .welcome-message p,
+    .page-heading p,
+    .task-row small
+  ) {
+  color: #324c40;
+}
+[data-theme="light"]
+  :is(.message-markdown pre, .message-markdown code, .message-markdown th) {
+  background-color: #e4eee5;
+  color: #284033;
+  border-color: #bacdbd;
+}
+[data-theme="light"] .primary {
+  background: #37694d;
+  color: #fff;
+  border-color: #37694d;
+}
+[data-theme="light"]
+  :is(
+    .rail-item.selected,
+    .tag,
+    .ai-chip,
+    .chat-tabs button span,
+    .panel-toolbar,
+    .local-badge
+  ) {
+  background: #e0ece1;
+  color: #315943;
+  border-color: #bacdbd;
+}
+[data-theme="light"]
+  :is(
+    .integration-note p,
+    .integration-note strong,
+    .login-form > p,
+    .agent-status,
+    .welcome-caption,
+    .chat-bottom,
+    .chat-compose > div > span,
+    .icon-button,
+    .chat-tabs button,
+    .clock,
+    .message time
+  ) {
+  color: #4b6158;
 }

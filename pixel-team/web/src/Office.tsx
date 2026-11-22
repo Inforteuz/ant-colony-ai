@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Agent } from "./types";
+import type { Facing } from "./pixels";
 import { character, room, cat, homes, WORLD_W, WORLD_H } from "./pixels";
 export function Avatar({ agent, size = 36 }: { agent: Agent; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -20,6 +21,43 @@ export function Avatar({ agent, size = 36 }: { agent: Agent; size?: number }) {
     />
   );
 }
+type Point = { x: number; y: number };
+type Walk = { x: number; y: number; distance: number; facing: Facing };
+const laneXs = [248, 365, 595, 825, 980];
+
+function walkToDesk(home: Point, index: number) {
+  const lane = laneXs[index] ?? home.x;
+  // Cross the aisle via gaps between benches, plants and server racks.
+  return [
+    home,
+    { x: home.x, y: 286 },
+    { x: lane, y: 286 },
+    { x: lane, y: 385 },
+    { x: lane + (index % 2 ? -42 : 42), y: 385 },
+  ];
+}
+
+function pointOnPath(points: Point[], distance: number): Walk {
+  let left = distance;
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1],
+      to = points[i];
+    const dx = to.x - from.x,
+      dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) continue;
+    if (left <= length)
+      return {
+        x: from.x + (dx * left) / length,
+        y: from.y + (dy * left) / length,
+        distance,
+        facing: dx > 0 ? "right" : dx < 0 ? "left" : dy > 0 ? "down" : "up",
+      };
+    left -= length;
+  }
+  return { ...points.at(-1)!, distance, facing: "down" };
+}
+
 export default function Office({
   agents,
   selected,
@@ -48,6 +86,10 @@ export default function Office({
     moved: boolean;
   } | null>(null);
   const sceneTime = useRef(0);
+  const walks = useRef(new Map<string, Walk>());
+  const scenery = useRef<{ canvas: HTMLCanvasElement; key: string } | null>(
+    null,
+  );
   const [tip, setTip] = useState<string | null>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -58,7 +100,8 @@ export default function Office({
       last = performance.now(),
       time = sceneTime.current;
     const render = (now: number) => {
-      if (!paused) time += (now - last) / 1000;
+      const delta = paused ? 0 : Math.min((now - last) / 1000, 0.05);
+      time += delta;
       last = now;
       sceneTime.current = time;
       const rect = canvas.getBoundingClientRect(),
@@ -88,45 +131,67 @@ export default function Office({
         oy = (h - WORLD_H * scale) / 2 + camera.current.y * dpr;
       c.translate(Math.round(ox), Math.round(oy));
       c.scale(scale, scale);
-      room(
-        c,
-        grid,
-        new Set(agents.filter((a) => a.status === "working").map((a) => a.id)),
-      );
+      const working = agents
+        .filter((a) => a.status === "working")
+        .map((a) => a.id);
+      const roomKey = [grid, ...working].join(",");
+      if (scenery.current?.key !== roomKey) {
+        const floor = document.createElement("canvas");
+        floor.width = WORLD_W;
+        floor.height = WORLD_H;
+        const floorContext = floor.getContext("2d");
+        if (floorContext) room(floorContext, grid, new Set(working));
+        scenery.current = { canvas: floor, key: roomKey };
+      }
+      c.drawImage(scenery.current.canvas, 0, 0);
       hit.current = [];
       const positions = agents
         .map((a, index) => {
           const home = homes[a.id] || homes.supervisor;
-          // Idle motion is ambience, never shown as execution or fabricated work.
-          const phase = (time + index * 17) % 85;
-          const walk = !!a.enabled && a.status !== "working" && phase > 50;
-          const progress = walk ? (phase - 50) / 35 : 0;
-          const waypoints = [
-            home,
-            { x: home.x, y: 338 },
-            { x: home.x + (index % 2 ? -45 : 45), y: 338 },
-            { x: home.x, y: 338 },
-            home,
-          ];
-          const leg = Math.min(3, Math.floor(progress * 4)),
-            f = progress * 4 - leg;
-          const x =
-            home.x +
-            (walk
-              ? (waypoints[leg].x - home.x) * (1 - f) +
-                (waypoints[leg + 1].x - home.x) * f
-              : 0);
-          const y =
-            home.y +
-            (walk
-              ? (waypoints[leg].y - home.y) * (1 - f) +
-                (waypoints[leg + 1].y - home.y) * f
-              : 0);
-          return { a, x, y, step: walk ? Math.floor(time * 5) % 2 : 0 };
+          const path = walkToDesk(home, index);
+          const length = path
+            .slice(1)
+            .reduce(
+              (sum, point, i) =>
+                sum + Math.hypot(point.x - path[i].x, point.y - path[i].y),
+              0,
+            );
+          const phase = (time + index * 9) % 57;
+          const target =
+            a.enabled && a.status !== "working" && phase > 36 && phase < 46
+              ? length
+              : 0;
+          const old = walks.current.get(a.id)?.distance ?? 0;
+          const distance =
+            old +
+            Math.sign(target - old) *
+              Math.min(Math.abs(target - old), delta * 39);
+          const point = pointOnPath(path, distance);
+          if (distance < old) {
+            const reverse: Record<Facing, Facing> = {
+              up: "down",
+              down: "up",
+              right: "left",
+              left: "right",
+            };
+            point.facing = reverse[point.facing];
+          }
+          if (distance === 0)
+            point.facing = a.status === "working" ? "up" : "down";
+          walks.current.set(a.id, point);
+          const step = old !== distance ? 1 + (Math.floor(time * 7) % 2) : 0;
+          return { a, ...point, step };
         })
         .sort((a, b) => a.y - b.y);
-      for (const { a, x, y, step } of positions) {
-        character(c, x, y, a.color, a.id, step, selected === a.id);
+      for (const { a, x, y, step, facing } of positions) {
+        character(c, x, y, a.color, a.id, step, selected === a.id, facing);
+        if (a.status === "working") {
+          for (let i = 0; i < 3; i++) {
+            c.fillStyle =
+              Math.floor(time * 4) % 3 === i ? "#dff7bd" : "#748b68";
+            c.fillRect(Math.round(x - 7 + i * 5), Math.round(y - 42), 3, 2);
+          }
+        }
         hit.current.push({
           id: a.id,
           x: (x * scale) / dpr + ox / dpr,
