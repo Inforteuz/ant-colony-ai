@@ -115,6 +115,19 @@ indicator while a Telegram turn runs. In Studio, open the task title to read
 its results. Linux operators can enable read-only host checks on DevOps tasks
 with `PIXEL_TASK_HOST_CHECKS=1` in the service environment.
 
+Telegram remembers the task under discussion. A reply asking whether the check
+finished or asking to read Studio uses that task record. Plain requests such as
+`DevOpsdan so‘ra` can route to the selected bot. A supported public health check
+uses Studio’s configured HTTPS URL and identifies the probe’s network.
+
+## GitHub
+
+Connect one repository per project in Studio **Settings → GitHub**. Public
+repositories work with the token field empty. A valid scoped token for a
+private repository is stored encrypted. Ask an agent about GitHub commits,
+open PRs or CI. To read an individual file, use a request like
+`@developer GitHub fayl: README.md`. GitHub integration uses read-only requests.
+
 For pinning, give only the Supervisor bot the Telegram **Pin messages** right.
 The owner replies to a message with `/pin`. Agent formatting is rendered in
 Telegram. The owner can download saved Telegram attachments in Settings. ZIPs

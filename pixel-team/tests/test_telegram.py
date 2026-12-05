@@ -536,3 +536,108 @@ def test_owner_finds_named_and_latest_web_tasks_and_bot_types_during_its_turn(
         ).fetchall()
     assert len(messages) == 2
     assert all("Server tekshiruvi" in m[0] and "12 / 75 GiB" in m[0] for m in messages)
+
+
+def test_short_owner_followups_recover_studio_task_and_call_devops(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://studio.example")
+    monkeypatch.setenv("PIXEL_SERVER_IP", "192.0.2.1")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+
+    def public(request):
+        assert str(request.url) == "https://studio.example/health/ready"
+        return httpx.Response(200, json={"status": "ready"})
+
+    app = create_app(tmp_path, telegram_transport=httpx.MockTransport(public))
+    bridge = app.state.telegram
+    db = app.state.db
+    now = time.time()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO projects VALUES (?,?,?)", ("server", "Server tekshiruvi", now)
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "check",
+                "server",
+                "Serverni tekshiramiz",
+                "",
+                "devops",
+                "review",
+                now,
+                now,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO task_host_checks VALUES (?,?,?,?)",
+            (
+                "check",
+                "192.0.2.1",
+                now,
+                json.dumps(
+                    {
+                        "ram_available_gib": 4,
+                        "ram_total_gib": 8,
+                        "disk_available_gib": 12,
+                        "disk_total_gib": 75,
+                        "cpu_idle_pct": 95,
+                        "vcpus": 4,
+                        "cpu_sample_seconds": 1,
+                    }
+                ),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO telegram_outbox VALUES (?,?,?,?,?,'sent',?,?)",
+            (
+                "old-reply",
+                "supervisor",
+                -700,
+                3,
+                "Server tekshiruvi bo‘yicha bu chatda natija yo‘q.",
+                now,
+                4,
+            ),
+        )
+
+    inputs = [
+        "Tekshiruv bajarilgan ekanmi?",
+        "Webdan ko‘rchi",
+        "Tashqaridan javob berish bermasliginiyam bilolmaysanmi shunda?",
+        "DevOpsdan so‘ra 🤦🏻‍♂️",
+        "DevOps qani chatga aloqaga chiqsin!",
+    ]
+
+    async def process():
+        async with httpx.AsyncClient(transport=bridge.transport) as client:
+            for n, text in enumerate(inputs, 10):
+                msg = {
+                    "message_id": n,
+                    "date": int(now),
+                    "text": text,
+                    "chat": {"id": -700, "type": "group"},
+                    "from": {"id": 123},
+                }
+                if n == 10:
+                    msg["reply_to_message"] = {"message_id": 4}
+                bridge.accept_updates([{"update_id": n, "message": msg}])
+                await bridge.handle(
+                    client, bridge.pending("telegram_inbox", "queued", "processing")
+                )
+
+    asyncio.run(process())
+    with db.connect() as conn:
+        replies = conn.execute(
+            "SELECT agent_id,text FROM telegram_outbox WHERE reply_to>=10 ORDER BY reply_to"
+        ).fetchall()
+    assert len(replies) == 5
+    assert all("Server o‘lchovi" in row["text"] for row in replies[:2])
+    assert "HTTP 200" in replies[2]["text"] and "server tarmog‘i" in replies[2]["text"]
+    assert all(
+        row["agent_id"] == "devops" and "HTTP 200" in row["text"] for row in replies[3:]
+    )
+    assert app.state.runtime.next_job() is None

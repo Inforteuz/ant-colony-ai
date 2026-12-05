@@ -12,12 +12,21 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from .task_results import find_task, telegram_result
+from .task_results import find_task, host_result, key, telegram_result
 from .team import TEAM_STAGES
+from .telegram_context import (
+    FOLLOWUP,
+    PUBLIC_CHECK,
+    check_public_studio,
+    remember,
+    requested_role,
+    resolve_followup,
+)
 from .telegram_markdown import telegram_html, telegram_text
 from .telegram_status import next_progress, task_progress, team_status
 
@@ -575,6 +584,7 @@ class TelegramBridge:
             return
         source_id = msg["message_id"]
         text = (msg.get("text") or msg.get("caption") or "").strip()[:6000]
+        handoff = None
         username = self.supervisor_username
         if msg.get("text") and username:
             text = re.sub(
@@ -605,18 +615,57 @@ class TelegramBridge:
             msg.get("text")
             and classify(text.removeprefix("/urgent ").strip()) != "task"
         ):
+            handoff = requested_role(text)
+            public_check = bool(PUBLIC_CHECK.search(key(text)))
+            followup = bool(FOLLOWUP.search(key(text)))
+            quoted = (msg.get("reply_to_message") or {}).get("message_id")
             with self.db.connect() as conn:
                 task, note = find_task(conn, text)
+                kind = "task"
+                if not task and not note and (handoff or followup or public_check):
+                    task, kind = resolve_followup(
+                        conn, self.chat_id, self.owner_id, quoted
+                    )
+                check_public = public_check or bool(
+                    handoff and task and kind == "public"
+                )
+                facts = self.runtime.deployment_info()
+                hostname = urlsplit(facts["public_url"]).hostname or ""
+                if check_public and not task and (not hostname or hostname not in text):
+                    note = "Qaysi manzilni tekshiramiz? Studio manzili yoki vazifa nomini ayting."
+                if followup and not task and not note:
+                    note = "Qaysi vazifani nazarda tutyapsiz? Nomini ayting, Studio’dagi natijasini ko‘raman."
                 if task or note:
                     response = telegram_result(conn, task) if task else note
-                    publish(
-                        conn, self.db, "supervisor", self.chat_id, source_id, response
+                else:
+                    response = ""
+            if check_public and not note:
+                with self.db.connect() as conn:
+                    measured = host_result(conn, task["id"]) if task else None
+                known_server = measured and measured["host"] == facts["server_ip"]
+                if known_server or (hostname and hostname in text):
+                    response = await check_public_studio(
+                        client, facts["public_url"], text
                     )
+                else:
+                    response = "Qaysi servisni nazarda tutyapsiz? Vazifada tashqi tekshiruv manzili ko‘rsatilmagan."
+            if response:
+                with self.db.connect() as conn:
+                    agent = handoff or "supervisor"
+                    if task:
+                        remember(
+                            conn,
+                            self.chat_id,
+                            self.owner_id,
+                            task["id"],
+                            "public" if check_public else "task",
+                        )
+                    publish(conn, self.db, agent, self.chat_id, source_id, response)
                     conn.execute(
                         "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
                         (update["id"],),
                     )
-                    return
+                return
         note = ""
         attachment = None
         hour = datetime.now(ZoneInfo("Asia/Tashkent")).hour
@@ -730,6 +779,8 @@ class TelegramBridge:
                 agent = (
                     match[1].lower()
                     if match
+                    else handoff
+                    if handoff
                     else self.replied_agent(msg)
                     if not explicit_task
                     else "supervisor"
@@ -758,6 +809,7 @@ class TelegramBridge:
                         conn.execute(
                             "INSERT INTO team_reviews(task_id) VALUES (?)", (reference,)
                         )
+                    remember(conn, self.chat_id, self.owner_id, reference, "task")
                 enabled = conn.execute(
                     "SELECT enabled FROM agents WHERE id=?", (agent,)
                 ).fetchone()

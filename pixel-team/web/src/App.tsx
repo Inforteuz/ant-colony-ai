@@ -43,6 +43,7 @@ import ActivityPanel, {
   timestamp as now,
 } from "./ActivityPanel";
 import RunnerPanel from "./RunnerPanel";
+import GitHubSettings from "./GitHubSettings";
 import { api, setCsrf } from "./api";
 import type {
   Agent,
@@ -2168,6 +2169,11 @@ function Settings({
         </form>
       </div>
       <LimitsForm data={data} onSaved={onSaved} />
+      <GitHubSettings
+        project={project}
+        configured={data.github_repository}
+        onSaved={onSaved}
+      />
       <section className="settings-card limits-card">
         <h2>Loyiha xotirasi</h2>
         <p className="secondary">
@@ -2218,20 +2224,6 @@ function Settings({
           </ul>
         )}
       </section>
-      <div className="integration-grid">
-        {[
-          ["GitHub", "Branch, PR va CI natijalari"],
-          ["Kod ijrosi", "Cheklangan ish maydoni va bajariladigan testlar"],
-        ].map(([title, description]) => (
-          <div className="integration-card" key={title}>
-            <h3>
-              {title}
-              <span className="tag muted">Keyingi bosqich</span>
-            </h3>
-            <p>{description}</p>
-          </div>
-        ))}
-      </div>
     </>
   );
 }

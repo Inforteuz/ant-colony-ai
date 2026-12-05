@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
+from .github import GitHub, GitHubError
 from .host_check import sample_host
 from .llm_runtime import TextRuntime
 from .project_source import project_brief
@@ -30,7 +31,7 @@ from .team import TASK_KINDS_SQL
 from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 load_dotenv(ROOT / ".env", override=False)
 
 
@@ -40,6 +41,11 @@ class ProjectInput(BaseModel):
 
 class ProjectMemory(BaseModel):
     text: str = Field(default="", max_length=800)
+
+
+class GitHubInput(BaseModel):
+    repository: str = Field(min_length=1, max_length=141)
+    token: str = Field(default="", max_length=2000)
 
 
 class MessageInput(BaseModel):
@@ -87,6 +93,7 @@ def create_app(
     llm_transport=None,
     telegram_transport=None,
     runner_transport=None,
+    github_transport=None,
 ):
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
     db = Database(data / "team.sqlite3")
@@ -138,11 +145,13 @@ def create_app(
         with os.fdopen(fd, "wb") as stream:
             stream.write(Fernet.generate_key())
     provider_cipher = Fernet(key_file.read_bytes())
+    github = GitHub(db, provider_cipher, github_transport)
     runtime = TextRuntime(
         db,
         provider_cipher,
         llm_transport,
         runner=runner,
+        github=github,
         deployment={
             "environment": os.getenv("APP_ENV", "development"),
             "public_url": settings.public_url,
@@ -189,6 +198,7 @@ def create_app(
             agent["monthly_call_limit"] = agent_limits.get(agent["id"])
             agent["provider_id"] = runtime.provider_for(agent["id"])
         provider = runtime.providers.configuration(runtime.providers.default_id)
+        github_config = github.public(project_id)
         return {
             **snapshot,
             "integrations": {
@@ -198,12 +208,13 @@ def create_app(
                 "provider_locked": bool(runtime.providers.locked_id),
                 "telegram": telegram.connected,
                 "telegram_status": telegram.state(),
-                "github": False,
+                "github": bool(github_config["repository"]),
                 "executor": runtime.enabled(),
                 "runner": runner.configured,
             },
             "usage": runtime.usage(),
             "providers": runtime.providers.public(),
+            "github_repository": github_config,
             "project_memory": db.setting(f"memory:{project_id}", ""),
             "project_brief_connected": bool(
                 project_brief(runtime.deployment.get("briefs_dir"), project_id)
@@ -232,6 +243,30 @@ def create_app(
     async def runner_status(project_id: str):
         project_exists(project_id)
         return (await runner.request("GET", project_id)).json()
+
+    @app.put("/api/projects/{project_id}/github")
+    async def github_connect(project_id: str, payload: GitHubInput):
+        project_exists(project_id)
+        try:
+            return await github.configure(
+                project_id, payload.repository, payload.token.strip()
+            )
+        except GitHubError as error:
+            raise HTTPException(
+                422, f"GitHub ulanishni qabul qilmadi (HTTP {error.status})"
+            ) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.get("/api/projects/{project_id}/github")
+    async def github_status(project_id: str):
+        project_exists(project_id)
+        try:
+            return await github.snapshot(project_id)
+        except GitHubError as error:
+            raise HTTPException(
+                502, f"GitHub holatini o‘qib bo‘lmadi (HTTP {error.status})"
+            ) from None
 
     @app.post("/api/projects/{project_id}/runner/runs", status_code=202)
     async def runner_submit(project_id: str, payload: RunInput):

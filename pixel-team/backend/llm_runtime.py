@@ -76,11 +76,14 @@ def month_start():
 
 
 class TextRuntime:
-    def __init__(self, db, cipher, transport=None, deployment=None, *, runner=None):
+    def __init__(
+        self, db, cipher, transport=None, deployment=None, *, runner=None, github=None
+    ):
         self.db, self.cipher = db, cipher
         self.providers = Providers(db, cipher, transport)
         self.deployment = deployment or {}
         self.runner = runner
+        self.github = github
         self.typing = None
         self.worker = None
         self.active = {}
@@ -315,7 +318,8 @@ class TextRuntime:
             "Direct factual questions get a direct reply. Explain the key trade-off, without narrating internal reasoning. "
             f"Role guide: {SKILLS[job['agent_id']]} "
             f"Public URL: {facts['public_url']}. Environment: {facts['environment']}. "
-            f"Configured server: {facts['server_host']} {facts['server_ip']}. "
+            f"Studio runs on machine IP {facts['server_ip']}. "
+            "The Studio host identifies this app's deployment. Use the owner's task or explicit target to identify other services. "
             f"Role: {agent['description']}. Style: {agent['persona'][:2000]}. "
             f"Uzbek style example only, unrelated to this request: {example}"
         )
@@ -513,6 +517,12 @@ class TextRuntime:
         stage = job["source_kind"]
         try:
             agent, messages = self.context(job)
+            if self.github:
+                evidence = await self.github.evidence(
+                    job["project_id"], messages[-1]["content"]
+                )
+                if evidence:
+                    messages.insert(-1, {"role": "user", "content": evidence})
             if (
                 self.runner
                 and job["agent_id"] in {"developer", "qa", "devops"}

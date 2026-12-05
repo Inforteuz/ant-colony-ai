@@ -70,6 +70,7 @@ export type Studio = {
   attachments: { id: number; name: string; kind: string; size: number }[];
   project_memory: string;
   project_brief_connected: boolean;
+  github_repository: { repository: string; authenticated: boolean };
   providers: Provider[];
   integrations: {
     provider: boolean;
