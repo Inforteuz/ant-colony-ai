@@ -12,12 +12,14 @@ review for accuracy and regional voice. Fifty scenarios are tagged for
 evaluation, and the others are draft training candidates. This is a public
 dataset, so the evaluation split is not suitable as a blind benchmark.
 
-The runtime selects one short example by role and turn type from
+The runtime selects one short example by role, conversational intent and
+similarity to the owner’s message from
 [`backend/skills/style_examples.jsonl`](../backend/skills/style_examples.jsonl).
-The examples are ten editorially written Uzbek dialogue drafts with light
-Andijon phrasing. They use the training-candidate split and still need native
-speaker review. The generated responses and the existing evaluation set
-remain available for offline review.
+The 70 editorially written Uzbek examples use light Andijon phrasing.
+They include casual replies, short technical answers, concrete debugging
+questions, review and peer discussion. They use the training-candidate split
+and still need native speaker review. The generated responses and existing
+evaluation set remain available for offline review.
 
 Run structural checks without credentials:
 

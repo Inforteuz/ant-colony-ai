@@ -32,7 +32,9 @@ CALL_WORDS = (
     r"|(?:chatga )?(?:aloqaga chiq(?:sin|ing)?|chiq(?:sin|ing)?|"
     r"javob ber(?:sin|ing)?|yoz(?:sin|ing)?))"
 )
-ROLE_CALL = re.compile(ROLE + rf"(?: qani| {CALL_WORDS})?")
+ROLE_CALL = re.compile(
+    r"(?:(?:bizni(?:ng)?|bizi|bizani) )?" + ROLE + rf"(?: qani| {CALL_WORDS})?"
+)
 BARE_CALL = re.compile(rf"(?:qani|{CALL_WORDS})?")
 DIRECT_ROLE = re.compile(r"^" + ROLE + r"\s*[,!:—–]\s*", re.IGNORECASE)
 FOLLOWUP = re.compile(

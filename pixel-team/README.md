@@ -90,6 +90,8 @@ Set these variables in the private service environment, never in the repository:
     TELEGRAM_PROJECT_ID=default
     TELEGRAM_QUIET_HOURS=1
     TELEGRAM_SOCIAL=0
+    TELEGRAM_AUTO_PEER=1
+    TELEGRAM_OWNER_MENTIONS=1
     BOT_SUPERVISOR_TOKEN=
     BOT_DEVELOPER_TOKEN=
     BOT_QA_TOKEN=
@@ -110,6 +112,18 @@ QA reply. `/task` starts a team review and `/task@bot_username` assigns that
 role. `/pause` pauses the project. Directed messages, typed tasks, and
 `/urgent` work during quiet hours. With social replies enabled, undirected
 greetings and thanks also get a brief local reply outside quiet hours.
+
+An agent can bring in one colleague when a different specialty can add a
+concrete check. Automatic checks run only in response to an owner message,
+at most once every 12 minutes and five times per 24 hours. The colleague sees
+the original question and the first reply. Its answer cannot invite another
+agent. Each AI reply still counts toward the shared provider budget.
+
+When a turn needs an important decision from the owner, Telegram tags the
+account verified against `OWNER_TELEGRAM_USER_ID`. A username is learned from
+the owner's messages. Telegram can link the configured account by ID if it
+has no username. Decisions still appear as replies during the 10-minute
+mention cooldown. Set either feature's environment switch to `0` to disable it.
 
 `/status` reports the linked project's five roles from the job queue. Telegram
 tasks get one progress message, which Supervisor edits as roles and stages
@@ -139,8 +153,8 @@ The owner replies to a message with `/pin`. Agent formatting is rendered in
 Telegram. The owner can download saved Telegram attachments in Settings. ZIPs
 are validated by path and size before storage.
 
-Chat sends up to four recent excerpts plus the full current request, a short
-style example and optional project notes to the assigned provider. Settings show
+Chat sends up to four recent excerpts plus the full current request, one short
+role- and intent-matched style example and optional project notes to the assigned provider. Settings show
 reported cache hits and per-agent usage. Paid calls and output are bounded.
 See [dataset](dataset) for the synthetic Uzbek, Russian and mixed examples.
 

@@ -209,6 +209,37 @@ class Database:
                 PRAGMA user_version=10;
                 COMMIT;
                 """)
+            if version < 11:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                DROP INDEX telegram_chat_message;
+                CREATE TABLE telegram_message_copies (
+                    chat_id INTEGER NOT NULL,
+                    bot_id TEXT NOT NULL,
+                    message_id INTEGER NOT NULL,
+                    inbox_id INTEGER NOT NULL REFERENCES telegram_inbox(id),
+                    fingerprint BLOB NOT NULL,
+                    group_type TEXT NOT NULL,
+                    PRIMARY KEY(chat_id,bot_id,message_id),
+                    UNIQUE(inbox_id,bot_id)
+                );
+                CREATE INDEX telegram_copy_fingerprint ON telegram_message_copies(chat_id,fingerprint);
+                CREATE TABLE telegram_job_sources (
+                    job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+                    inbox_id INTEGER NOT NULL REFERENCES telegram_inbox(id)
+                );
+                CREATE TABLE telegram_delivery_context (
+                    outbox_id TEXT PRIMARY KEY REFERENCES telegram_outbox(id),
+                    inbox_id INTEGER REFERENCES telegram_inbox(id),
+                    message_id TEXT UNIQUE REFERENCES messages(id),
+                    peer_of TEXT REFERENCES messages(id),
+                    owner_ping INTEGER NOT NULL DEFAULT 0,
+                    automatic_peer INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX telegram_recent_outbox ON telegram_outbox(chat_id,created_at);
+                PRAGMA user_version=11;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager

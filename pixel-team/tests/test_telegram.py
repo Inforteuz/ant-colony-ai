@@ -678,11 +678,14 @@ def test_role_pollers_deliver_mentions_and_replies_once_during_quiet_hours(
     }
     inbox = {
         "supervisor": [
-            update(61, "DevOps qani chatga aloqaga chiqsin!"),
+            update(61, "bizni devops qani?"),
             update(62, "@devops_bot, salom"),
             update(65, "Jamoa haqida oddiy gap"),
         ],
-        "devops": [update(62, "@devops_bot, salom")],
+        "devops": [
+            update(81, "bizni devops qani?"),
+            update(82, "@devops_bot, salom"),
+        ],
         "qa": [
             update(63, "Qaysi test kerak?", reply_to_message=qa_reply),
             update(66, "@qa_bot Qaysi test yetmayapti?"),
@@ -707,7 +710,11 @@ def test_role_pollers_deliver_mentions_and_replies_once_during_quiet_hours(
             ]
         elif method == "sendMessage":
             sent.append(
-                (role, payload["reply_parameters"]["message_id"], payload["text"])
+                (
+                    role,
+                    payload.get("reply_parameters", {}).get("message_id"),
+                    payload["text"],
+                )
             )
             result = {"message_id": 1000 + len(sent)}
         else:
@@ -754,8 +761,10 @@ def test_role_pollers_deliver_mentions_and_replies_once_during_quiet_hours(
         await asyncio.wait_for(process(), timeout=5)
 
     asyncio.run(run())
-    assert [role for role, source, _ in sent if source == 62] == ["devops"]
-    assert ("devops", 61, "Shu yerdaman. Nima gap?") in sent
+    assert [entry for entry in sent if entry[0] == "devops"] == [
+        ("devops", 81, "Shu yerdaman. Nima gap?"),
+        ("devops", 82, "Salom, eshitaman."),
+    ]
     assert ("qa", 63, "<b>Test</b> tayyor.") in sent
     assert ("qa", 66, "<b>Test</b> tayyor.") in sent
     assert not any(source == 65 for _, source, _ in sent)
@@ -764,3 +773,140 @@ def test_role_pollers_deliver_mentions_and_replies_once_during_quiet_hours(
         task = conn.execute("SELECT agent_id,title FROM tasks").fetchone()
         assert tuple(task) == ("developer", "Sinov taklifi")
     assert app.state.runtime.next_job() is None
+
+
+def test_basic_group_matches_two_identical_messages_without_collapsing_both(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    app = create_app(tmp_path)
+    bridge, db = app.state.telegram, app.state.db
+    msg = {
+        "chat": {"id": -700, "type": "group"},
+        "from": {"id": 123},
+        "date": int(time.time()),
+        "text": "bizi DevOps qani?",
+    }
+    for role, ids in [("supervisor", (10, 11)), ("devops", (11, 12))]:
+        bridge.accept_updates(
+            [{"update_id": n, "message": {**msg, "message_id": n}} for n in ids],
+            role,
+        )
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM telegram_inbox").fetchone()[0] == 2
+        for index, role_ids in enumerate(((10, 11), (11, 12)), 1):
+            assert sorted(
+                row["message_id"]
+                for row in conn.execute(
+                    "SELECT message_id FROM telegram_message_copies WHERE inbox_id=?",
+                    (index,),
+                )
+            ) == list(role_ids)
+
+
+def test_telegram_peer_review_and_verified_owner_ping_are_bounded(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-100700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+    monkeypatch.setenv("TELEGRAM_AUTO_PEER", "1")
+    monkeypatch.setenv("TELEGRAM_OWNER_MENTIONS", "1")
+    for index, role in enumerate(ROLES, 1):
+        monkeypatch.setenv(
+            f"BOT_{role.upper()}_TOKEN", f"1000{index}:synthetic-role-test-token"
+        )
+    sent = []
+    prompts = []
+
+    def telegram_api(request):
+        assert request.url.path.endswith("/sendMessage")
+        payload = json.loads(request.content)
+        sent.append((request.url.path.split(":")[0].removeprefix("/bot"), payload))
+        return httpx.Response(
+            200, json={"ok": True, "result": {"message_id": 100 + len(sent)}}
+        )
+
+    def model_api(request):
+        messages = json.loads(request.content)["messages"]
+        system = messages[0]["content"]
+        prompts.append(system)
+        if "Developer" in system:
+            text = "Avval saqlash so‘rovi nechta ketayotganini ko‘ramiz.\n[[peer:qa]]"
+        elif "Reply to your teammate" in messages[-1]["content"]:
+            assert any("Colleague developer" in item["content"] for item in messages)
+            text = "Ikki marta bosib ham tekshiring.\n[[peer:devops]]"
+        else:
+            text = (
+                "Bu @wrong_owner dagi ish. Faqat admin ko‘radimi?\n[[owner:decision]]"
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": text}}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 4},
+            },
+        )
+
+    app = create_app(
+        tmp_path,
+        llm_transport=httpx.MockTransport(model_api),
+        telegram_transport=httpx.MockTransport(telegram_api),
+    )
+    bridge, db, runtime = app.state.telegram, app.state.db, app.state.runtime
+    bridge.online.update(ROLES)
+    db.save_setting(
+        "provider",
+        {"encrypted_key": runtime.cipher.encrypt(b"test").decode(), "model": "mock"},
+    )
+
+    async def run():
+        async with httpx.AsyncClient(transport=bridge.transport) as client:
+            for i, text in enumerate(
+                (
+                    "@developer Saqlash ikki marta ketyapti, nima qilamiz?",
+                    "@developer So‘rovni yana bir ko‘r",
+                    "@qa Bu hisobot kimlarga chiqsin, talabi ham yo‘q ekan",
+                    "@qa Shu ro‘yxatni kimlarga ochamiz, hal qilib bering",
+                ),
+                1,
+            ):
+                bridge.accept_updates(
+                    [
+                        {
+                            "update_id": i,
+                            "message": {
+                                "message_id": i,
+                                "date": int(time.time()),
+                                "text": text,
+                                "chat": {"id": -100700, "type": "supergroup"},
+                                "from": {"id": 123, "username": "verified_owner"},
+                            },
+                        }
+                    ]
+                )
+                await bridge.handle(
+                    client, bridge.pending("telegram_inbox", "queued", "processing")
+                )
+                while job := runtime.next_job():
+                    await runtime.execute(job)
+                    while out := bridge.pending("telegram_outbox", "queued", "sending"):
+                        await bridge.deliver(client, out)
+
+    asyncio.run(run())
+    assert [bot for bot, _ in sent] == ["10002", "10003", "10002", "10003", "10003"]
+    assert sent[1][1]["reply_parameters"]["message_id"] == 101
+    assert "[[peer:" not in sent[0][1]["text"]
+    assert "[[peer:ROLE]]" in prompts[0]
+    assert "[[peer:ROLE]]" not in prompts[1]
+    assert '<a href="tg://user?id=123">@verified_owner</a>' in sent[3][1]["text"]
+    assert "@wrong_owner" not in sent[3][1]["text"]
+    assert "tg://user?" not in sent[4][1]["text"]
+    with db.connect() as conn:
+        assert conn.execute(
+            "SELECT SUM(automatic_peer),SUM(owner_ping) FROM telegram_delivery_context"
+        ).fetchone()[:] == (1, 1)
+        assert not conn.execute(
+            "SELECT 1 FROM messages WHERE text LIKE '%[[%'"
+        ).fetchone()

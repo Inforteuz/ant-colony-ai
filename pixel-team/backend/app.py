@@ -31,7 +31,7 @@ from .team import TASK_KINDS_SQL
 from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.5"
+VERSION = "0.6.6"
 load_dotenv(ROOT / ".env", override=False)
 
 
@@ -163,6 +163,7 @@ def create_app(
     app.state.runtime = runtime
     telegram = TelegramBridge(db, runtime, telegram_transport)
     runtime.typing = telegram.typing
+    runtime.telegram = telegram
     app.state.telegram = telegram
     app.router.routes[:] = [
         route

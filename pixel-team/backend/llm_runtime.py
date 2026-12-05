@@ -21,7 +21,15 @@ from .team import (
     team_instruction,
     team_result,
 )
-from .telegram import publish
+from .telegram import ROLES, publish
+from .telegram_dialogue import (
+    AUTO_PEER_DAILY_LIMIT,
+    AUTO_PEER_GAP,
+    OWNER_HINT,
+    OWNER_PING_GAP,
+    ROLE_HINT,
+    extract_hint,
+)
 
 DEFAULT_LIMITS = {
     "paid_calls_enabled": True,
@@ -85,6 +93,7 @@ class TextRuntime:
         self.runner = runner
         self.github = github
         self.typing = None
+        self.telegram = None
         self.worker = None
         self.active = {}
         self.closed = False
@@ -269,6 +278,14 @@ class TextRuntime:
             history = []
             clarification = ""
             team_replies = []
+            telegram_route = (
+                conn.execute(
+                    "SELECT chat_id,peer_agent FROM telegram_routes WHERE job_id=?",
+                    (job.get("id"),),
+                ).fetchone()
+                if self.telegram
+                else None
+            )
             if stage in (*TEAM_STAGES, "task"):
                 task = conn.execute(
                     "SELECT title,description FROM tasks WHERE id=? AND project_id=?",
@@ -303,12 +320,18 @@ class TextRuntime:
                     ).fetchall()
         facts = self.deployment_info()
         brief = project_brief(self.deployment.get("briefs_dir", ""), job["project_id"])
-        example = style_example(job["agent_id"], reviewing=bool(task or previous))
+        example = style_example(
+            job["agent_id"],
+            task["description"] if task else current["text"] if current else "",
+            reviewing=bool(task),
+            peer=bool(previous),
+        )
         system = (
             f"You are {agent['name']} ({agent['role']}) in Pixel Team. "
             "Respond in final form only, in the user's language. For Uzbek use natural Latin Uzbek, "
             "the owner's level of formality, and light Andijon phrasing where it fits. "
-            "Start with the answer. Keep greetings for greetings; skip filler, forced slang and recaps. "
+            "Talk like a teammate in a group chat. Start with the answer; skip boilerplate, forced slang and recaps. "
+            "Match brief greetings in one line. Use familiar tech words when the owner uses them. "
             "Usually 1–3 short sentences. Name the one check or question that changes the decision. "
             "Never claim a command, test or deploy ran without a recorded result. "
             "This chat turn cannot run commands. No private reasoning. "
@@ -323,6 +346,26 @@ class TextRuntime:
             f"Role: {agent['description']}. Style: {agent['persona'][:2000]}. "
             f"Uzbek style example only, unrelated to this request: {example}"
         )
+        if telegram_route and stage not in TEAM_STAGES:
+            rules = []
+            if (
+                stage == "message"
+                and not telegram_route["peer_agent"]
+                and self.telegram.auto_peer
+                and not self.telegram.quiet_now()
+            ):
+                roles = ", ".join(role for role in ROLES if role != job["agent_id"])
+                rules.append(
+                    f"If another specialty would add a specific check or catch a real risk, put {ROLE_HINT} on its own last line. "
+                    f"Allowed roles: {roles}. The teammate replies in this chat. Skip for greetings and routine answers."
+                )
+            if self.telegram.owner_mentions:
+                rules.append(
+                    f"If only the owner can resolve a material blocker, ask one direct question and put {OWNER_HINT} on its own last line. "
+                    "Skip for ordinary follow-up questions. Use at most one hint. Never write a Telegram username yourself."
+                )
+            if rules:
+                system += " " + " ".join(rules)
         messages = [{"role": "system", "content": system}]
         if project_memory:
             memory = json.loads(project_memory["value"])
@@ -385,7 +428,8 @@ class TextRuntime:
             )
         elif current:
             instruction = (
-                "Review your colleague's proposal against the request."
+                "Reply to your teammate with one additional check or a concrete disagreement. "
+                "Keep to the owner's request."
                 if previous
                 else ""
             )
@@ -487,7 +531,8 @@ class TextRuntime:
                 return
             self.db.job_step(conn, job["id"], "failed")
             route = conn.execute(
-                "SELECT chat_id,message_id FROM telegram_routes WHERE job_id=?",
+                "SELECT r.chat_id,r.message_id,s.inbox_id FROM telegram_routes r "
+                "LEFT JOIN telegram_job_sources s USING(job_id) WHERE r.job_id=?",
                 (job["id"],),
             ).fetchone()
             if route:
@@ -503,6 +548,7 @@ class TextRuntime:
                     route["chat_id"],
                     route["message_id"],
                     text,
+                    inbox_id=route["inbox_id"],
                 )
             self.db.event(
                 conn,
@@ -618,6 +664,7 @@ class TextRuntime:
                 self.fail(job, "reasoning_only_response", usage_id)
                 return
             outcome = None
+            hint = value = ""
             if stage in TEAM_STAGES:
                 try:
                     outcome = team_result(stage, text)
@@ -625,6 +672,14 @@ class TextRuntime:
                     self.fail(job, "invalid_team_reply", usage_id)
                     return
                 text = outcome[1]
+                if outcome[0] == "clarify":
+                    hint, value = "owner", "decision"
+            text, candidate, option = extract_hint(text)
+            if not text:
+                self.fail(job, "empty_response", usage_id)
+                return
+            if stage not in TEAM_STAGES:
+                hint, value = candidate, option
             with self.db.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if (
@@ -650,7 +705,15 @@ class TextRuntime:
                     telegram_text += (
                         "\n\nVazifalar bo‘limidan shu savolga javob bering."
                     )
-                self.telegram_reply(conn, job, reply_id, telegram_text)
+                self.telegram_reply(
+                    conn,
+                    job,
+                    reply_id,
+                    telegram_text,
+                    hint,
+                    value,
+                    owner_question=text.rstrip().endswith("?") and text.count("?") == 1,
+                )
                 self.db.job_step(conn, job["id"], "saved")
                 conn.execute(
                     "UPDATE jobs SET status='done',updated_at=? WHERE id=?",
@@ -769,27 +832,98 @@ class TextRuntime:
                     "ON CONFLICT(job_id) DO NOTHING",
                     (kind, task_id, job["id"]),
                 )
+                conn.execute(
+                    "INSERT INTO telegram_job_sources(job_id,inbox_id) "
+                    "SELECT next.id,source.inbox_id FROM telegram_job_sources source "
+                    "JOIN jobs next ON next.source_kind=? AND next.reference_id=? WHERE source.job_id=? "
+                    "ON CONFLICT(job_id) DO UPDATE SET inbox_id=excluded.inbox_id",
+                    (kind, task_id, job["id"]),
+                )
             self.db.job_step(conn, job["id"], "handoff")
         conn.execute(
             "UPDATE tasks SET status=?,updated_at=? WHERE id=?",
             (status, time.time(), task_id),
         )
 
-    def telegram_reply(self, conn, job, reply_id, text):
+    def telegram_reply(self, conn, job, reply_id, text, hint, value, *, owner_question):
         route = conn.execute(
-            "SELECT * FROM telegram_routes WHERE job_id=?", (job["id"],)
+            "SELECT r.*,s.inbox_id FROM telegram_routes r "
+            "LEFT JOIN telegram_job_sources s USING(job_id) WHERE r.job_id=?",
+            (job["id"],),
         ).fetchone()
         if not route:
             return
-        publish(
-            conn, self.db, job["agent_id"], route["chat_id"], route["message_id"], text
-        )
-        peer = route["peer_agent"]
-        if not peer or job["source_kind"] != "message" or text.rstrip().endswith("?"):
-            return
-        if self.queue(
-            conn, job["project_id"], peer, "telegram_peer", job["reference_id"]
+        now = time.time()
+        chat_id = route["chat_id"]
+        owner_ping = False
+        if (
+            hint == "owner"
+            and value == "decision"
+            and owner_question
+            and self.telegram
+            and self.telegram.owner_mentions
+            and self.telegram.chat_id == chat_id
         ):
+            owner_ping = not conn.execute(
+                "SELECT 1 FROM telegram_outbox o JOIN telegram_delivery_context d ON d.outbox_id=o.id "
+                "WHERE o.chat_id=? AND o.created_at>? AND d.owner_ping=1 AND o.status!='failed' LIMIT 1",
+                (chat_id, now - OWNER_PING_GAP),
+            ).fetchone()
+        waiting_for_answer = text.rstrip().endswith("?")
+        peer = (
+            route["peer_agent"]
+            if job["source_kind"] == "message" and not waiting_for_answer
+            else None
+        )
+        automatic = False
+        if (
+            not peer
+            and not waiting_for_answer
+            and hint == "peer"
+            and value in ROLES
+            and value != job["agent_id"]
+            and job["source_kind"] == "message"
+            and self.telegram
+            and self.telegram.auto_peer
+            and self.telegram.chat_id == chat_id
+            and value in self.telegram.online
+            and not self.telegram.quiet_now()
+        ):
+            recent = conn.execute(
+                "SELECT COUNT(*) AS calls,MAX(o.created_at) AS last_at FROM telegram_outbox o "
+                "JOIN telegram_delivery_context d ON d.outbox_id=o.id "
+                "WHERE o.chat_id=? AND o.created_at>? AND d.automatic_peer=1",
+                (chat_id, now - 24 * 3600),
+            ).fetchone()
+            automatic = (
+                recent["calls"] < AUTO_PEER_DAILY_LIMIT
+                and (recent["last_at"] or 0) <= now - AUTO_PEER_GAP
+            )
+            if automatic:
+                peer = value
+        queued = (
+            peer
+            and conn.execute(
+                "SELECT enabled FROM agents WHERE id=?", (peer,)
+            ).fetchone()["enabled"]
+            and self.queue(
+                conn, job["project_id"], peer, "telegram_peer", job["reference_id"]
+            )
+        )
+        publish(
+            conn,
+            self.db,
+            job["agent_id"],
+            chat_id,
+            route["message_id"],
+            text,
+            inbox_id=route["inbox_id"],
+            message_id=reply_id,
+            peer_of=route["first_reply"],
+            owner_ping=owner_ping,
+            automatic_peer=bool(automatic and queued),
+        )
+        if queued:
             next_job = conn.execute(
                 "SELECT id FROM jobs WHERE source_kind='telegram_peer' AND reference_id=?",
                 (job["reference_id"],),
@@ -803,6 +937,11 @@ class TextRuntime:
                     reply_id,
                 ),
             )
+            if route["inbox_id"] is not None:
+                conn.execute(
+                    "INSERT INTO telegram_job_sources VALUES (?,?)",
+                    (next_job["id"], route["inbox_id"]),
+                )
 
     def cancel_task(self, task_id):
         with self.db.connect() as conn:

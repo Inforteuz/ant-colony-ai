@@ -1,6 +1,7 @@
 """Render Markdown into the small HTML vocabulary supported by Telegram."""
 
 from html import escape
+import re
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
@@ -16,6 +17,11 @@ INLINE_TAGS = {
     "softbreak": "\n",
     "hardbreak": "\n",
 }
+AT_MENTION = re.compile(r"(?<![\w@])@(?=[a-zA-Z0-9_]{5,32}\b)")
+
+
+def neutralize_mentions(text):
+    return AT_MENTION.sub("@\u2060", text)
 
 
 def inline(tokens):
@@ -40,7 +46,7 @@ def inline(tokens):
             if links.pop():
                 output.append("</a>")
         else:
-            output.append(escape(token.content, quote=False))
+            output.append(escape(neutralize_mentions(token.content), quote=False))
     return "".join(output)
 
 
