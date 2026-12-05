@@ -184,6 +184,18 @@ class Database:
                 PRAGMA user_version=8;
                 COMMIT;
                 """)
+            if version < 9:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE task_host_checks(
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                    host TEXT NOT NULL,
+                    recorded_at REAL NOT NULL,
+                    measurements TEXT NOT NULL
+                );
+                PRAGMA user_version=9;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager

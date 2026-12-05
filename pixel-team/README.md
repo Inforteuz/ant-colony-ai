@@ -106,6 +106,12 @@ enabled, a greeting or thanks gets a brief local reply and uses zero AI calls.
 tasks get one progress message, which Supervisor edits as roles and stages
 change. Both the status reply and progress updates use zero model requests.
 
+Use `/vazifa` for the latest Studio task or `/vazifa <title>` to look up its
+saved result across projects. The responding bot shows Telegram's typing
+indicator while a Telegram turn runs. In Studio, open the task title to read
+its results. Linux operators can enable read-only host checks on DevOps tasks
+with `PIXEL_TASK_HOST_CHECKS=1` in the service environment.
+
 For pinning, give only the Supervisor bot the Telegram **Pin messages** right.
 The owner replies to a message with `/pin`. Agent formatting is rendered in
 Telegram. The owner can download saved Telegram attachments in Settings. ZIPs

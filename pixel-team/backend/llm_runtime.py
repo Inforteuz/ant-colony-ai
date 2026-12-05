@@ -81,6 +81,7 @@ class TextRuntime:
         self.providers = Providers(db, cipher, transport)
         self.deployment = deployment or {}
         self.runner = runner
+        self.typing = None
         self.worker = None
         self.active = {}
         self.closed = False
@@ -504,6 +505,7 @@ class TextRuntime:
 
     async def execute(self, job):
         usage_id = None
+        typing_task = None
         stage = job["source_kind"]
         try:
             agent, messages = self.context(job)
@@ -550,6 +552,8 @@ class TextRuntime:
             if not usage_id:
                 return
             connection = self.providers.connection(provider, model)
+            if self.typing:
+                typing_task = asyncio.create_task(self.typing(job))
             response = await connection.complete(
                 messages, output_limit, json_object=stage in TEAM_STAGES
             )
@@ -642,6 +646,11 @@ class TextRuntime:
                     self.advance_team(conn, job, reply_id, outcome)
                 elif stage == "task":
                     conn.execute(
+                        "INSERT INTO team_replies VALUES (?,?) ON CONFLICT(job_id) "
+                        "DO UPDATE SET message_id=excluded.message_id",
+                        (job["id"], reply_id),
+                    )
+                    conn.execute(
                         "UPDATE tasks SET status='review',updated_at=? WHERE id=? AND status='running'",
                         (time.time(), job["reference_id"]),
                     )
@@ -677,6 +686,10 @@ class TextRuntime:
             IndexError,
         ):
             self.fail(job, "provider_unavailable", usage_id)
+        finally:
+            if typing_task:
+                typing_task.cancel()
+                await asyncio.gather(typing_task, return_exceptions=True)
 
     def advance_team(self, conn, job, reply_id, outcome):
         action, _, route = outcome

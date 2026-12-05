@@ -44,7 +44,14 @@ import ActivityPanel, {
 } from "./ActivityPanel";
 import RunnerPanel from "./RunnerPanel";
 import { api, setCsrf } from "./api";
-import type { Agent, Provider, Studio, Task } from "./types";
+import type {
+  Agent,
+  HostCheck,
+  Provider,
+  Studio,
+  Task,
+  TaskResults,
+} from "./types";
 import "./style.css";
 import "./light.css";
 import "./studio.css";
@@ -239,6 +246,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
 }
 export default function App() {
   const [clarificationTask, setClarificationTask] = useState<Task | null>(null);
+  const [resultTask, setResultTask] = useState<Task | null>(null);
   const [theme, setTheme] = useState(
     () =>
       localStorage.getItem("pixel-theme") ||
@@ -288,6 +296,7 @@ export default function App() {
     if (id === projectRef.current) return;
     projectRef.current = id;
     setSelected(null);
+    setResultTask(null);
     setDraft("");
     setError("");
     setData(null);
@@ -953,7 +962,15 @@ export default function App() {
                         <div className="task-row" key={t.id}>
                           <div>
                             <span className="task-outline" />
-                            <strong>{t.title}</strong>
+                            <button
+                              className="task-result-link"
+                              onClick={() => setResultTask(t)}
+                            >
+                              <strong>{t.title}</strong>
+                              <span>
+                                Natijani ko‘rish <ChevronRight size={13} />
+                              </span>
+                            </button>
                             <small>
                               {t.description || "Tavsif qo‘shilmagan"}
                             </small>
@@ -1030,7 +1047,7 @@ export default function App() {
                   <div className="inline-note">
                     <CircleHelp size={16} />
                     {data.integrations.executor
-                      ? "Agentlar yechim taklif qiladi. Tasdiqlangan server amallari Runner’da ko‘rinadi."
+                      ? "Vazifa nomini bosib agent javobi va qayd etilgan o‘lchovlarni oching."
                       : "AI chaqiruvlari to‘xtatilgan yoki provayder ulanmagan. Vazifalar saqlanadi."}
                   </div>
                 </>
@@ -1319,6 +1336,16 @@ export default function App() {
           onSaved={refresh}
         />
       )}
+      {resultTask && data && (
+        <TaskResultsModal
+          key={resultTask.id}
+          task={
+            data.tasks.find((item) => item.id === resultTask.id) || resultTask
+          }
+          agents={data.agents}
+          onClose={() => setResultTask(null)}
+        />
+      )}
       {modal === "task" && data && (
         <TaskModal
           agents={data.agents}
@@ -1354,8 +1381,9 @@ export default function App() {
             <p>
               Telegram’da agentga reply qiling yoki nomini boshida yozing.
               <code> /task </code> jamoaga vazifa ochadi, <code>/status</code>{" "}
-              agentlarning holatini ko‘rsatadi. Xabarni mahkamlash uchun unga
-              reply qilib <code>/pin</code> yozing.
+              agentlarning holatini, <code>/vazifa</code> oxirgi vazifa
+              natijasini ko‘rsatadi. Xabarni mahkamlash uchun unga reply qilib{" "}
+              <code>/pin</code> yozing.
             </p>
             <p>
               Runner’da loyiha uchun ruxsat berilgan amallar ishlaydi. Test va
@@ -1382,6 +1410,116 @@ export default function App() {
     </div>
   );
 }
+function TaskResultsModal({
+  task,
+  agents,
+  onClose,
+}: {
+  task: Task;
+  agents: Agent[];
+  onClose: () => void;
+}) {
+  const [result, setResult] = useState<TaskResults | null>(null);
+  const [error, setError] = useState("");
+  const [measuring, setMeasuring] = useState(false);
+  const endpoint = `/api/tasks/${encodeURIComponent(task.id)}`;
+  useEffect(() => {
+    const controller = new AbortController();
+    api<TaskResults>(endpoint + "/results", { signal: controller.signal })
+      .then(setResult)
+      .catch((err: Error) => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+    return () => controller.abort();
+  }, [endpoint, task.status]);
+
+  const measure = async () => {
+    setError("");
+    setMeasuring(true);
+    try {
+      const host = await api<HostCheck>(endpoint + "/host-check", {
+        method: "POST",
+      });
+      setResult((value) => value && { ...value, host_check: host });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setMeasuring(false);
+    }
+  };
+
+  const host = result?.host_check;
+  return (
+    <Modal title={task.title} onClose={onClose}>
+      <div className="task-results">
+        <p className="secondary">
+          {result?.task.project_name} {result && "·"}{" "}
+          {taskStatus[result?.task.status || task.status]}
+        </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!result && !error && <p role="status">Natija yuklanmoqda…</p>}
+        {result?.can_measure && (
+          <button
+            className="secondary-button"
+            onClick={() => void measure()}
+            disabled={measuring}
+          >
+            {measuring
+              ? "O‘lchanyapti…"
+              : host
+                ? "Qayta o‘lchash"
+                : "Server ko‘rsatkichlarini o‘lchash"}
+          </button>
+        )}
+        {host && (
+          <section className="studio-surface task-result-entry">
+            <h3>Server o‘lchovi</h3>
+            <p className="secondary">
+              {host.host} ·{" "}
+              {new Date(host.recorded_at * 1000).toLocaleString("uz-UZ", {
+                timeZone: "Asia/Tashkent",
+              })}{" "}
+              UZT
+            </p>
+            <dl>
+              <dt>Bo‘sh RAM</dt>
+              <dd>
+                {host.ram_available_gib} / {host.ram_total_gib} GiB
+              </dd>
+              <dt>Bo‘sh disk (/)</dt>
+              <dd>
+                {host.disk_available_gib} / {host.disk_total_gib} GiB
+              </dd>
+              <dt>Bo‘sh CPU</dt>
+              <dd>
+                {host.cpu_idle_pct}% · {host.vcpus} vCPU ·{" "}
+                {host.cpu_sample_seconds} soniya
+              </dd>
+            </dl>
+          </section>
+        )}
+        {result?.replies.map((reply) => (
+          <section className="studio-surface task-result-entry" key={reply.id}>
+            <h3>
+              {agents.find((agent) => agent.id === reply.sender)?.name ||
+                reply.sender}{" "}
+              javobi
+            </h3>
+            <MessageText text={reply.text} markdown />
+          </section>
+        ))}
+        {result && !host && !result.replies.length && (
+          <p>Hozircha saqlangan natija yo‘q.</p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 function AgentCard({
   agent,
   selected,

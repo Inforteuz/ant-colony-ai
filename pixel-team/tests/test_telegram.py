@@ -416,3 +416,123 @@ def test_status_and_live_task_progress_follow_the_database(tmp_path, monkeypatch
     asyncio.run(process())
     assert len(model_calls) == 4
     assert len(db.snapshot("default")["tasks"]) == 1
+
+
+def test_owner_finds_named_and_latest_web_tasks_and_bot_types_during_its_turn(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+    monkeypatch.setenv("BOT_SUPERVISOR_TOKEN", "10001:synthetic-supervisor-test-token")
+    monkeypatch.setenv("BOT_DEVOPS_TOKEN", "10006:synthetic-devops-to-test-token")
+    outbound = []
+
+    def telegram_api(request):
+        outbound.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    async def provider(request):
+        await asyncio.sleep(0.03)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Javob tayyor."}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+            },
+        )
+
+    app = create_app(
+        tmp_path,
+        llm_transport=httpx.MockTransport(provider),
+        telegram_transport=httpx.MockTransport(telegram_api),
+    )
+    db, runtime, bridge = app.state.db, app.state.runtime, app.state.telegram
+    db.save_setting(
+        "provider",
+        {"encrypted_key": runtime.cipher.encrypt(b"test").decode(), "model": "mock"},
+    )
+    bridge.connected = True
+    now = time.time()
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO projects VALUES (?,?,?)",
+            ("server-project", "Server tekshiruvi", now),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "server-task",
+                "server-project",
+                "Serverni tekshiramiz",
+                "",
+                "devops",
+                "review",
+                now,
+                now,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO task_host_checks VALUES (?,?,?,?)",
+            (
+                "server-task",
+                "192.0.2.1",
+                now,
+                json.dumps(
+                    {
+                        "ram_available_gib": 3,
+                        "ram_total_gib": 8,
+                        "disk_available_gib": 12,
+                        "disk_total_gib": 75,
+                        "cpu_idle_pct": 95,
+                        "vcpus": 4,
+                        "cpu_sample_seconds": 1,
+                    }
+                ),
+            ),
+        )
+
+    async def process():
+        async with httpx.AsyncClient(transport=bridge.transport) as client:
+            for number, text in enumerate(
+                (
+                    "oxirgi bergan vazifam nima bo'ldi?",
+                    "Serverni tekshiramiz deb bergandimu",
+                    "@devops Disk limiti qanaqa ishlaydi?",
+                ),
+                1,
+            ):
+                bridge.accept_updates(
+                    [
+                        {
+                            "update_id": number,
+                            "message": {
+                                "message_id": number,
+                                "from": {"id": 123},
+                                "chat": {"id": -700, "type": "group"},
+                                "date": int(now),
+                                "text": text,
+                            },
+                        }
+                    ]
+                )
+                await bridge.handle(
+                    client, bridge.pending("telegram_inbox", "queued", "processing")
+                )
+            job = runtime.next_job()
+            assert job["agent_id"] == "devops"
+            await runtime.execute(job)
+            assert runtime.next_job() is None
+
+    asyncio.run(process())
+    assert len(outbound) == 1
+    assert outbound[0][0].startswith("/bot10006:") and outbound[0][0].endswith(
+        "/sendChatAction"
+    )
+    assert outbound[0][1] == {"chat_id": -700, "action": "typing"}
+    with db.connect() as conn:
+        messages = conn.execute(
+            "SELECT text FROM telegram_outbox WHERE reply_to IN (1,2)"
+        ).fetchall()
+    assert len(messages) == 2
+    assert all("Server tekshiruvi" in m[0] and "12 / 75 GiB" in m[0] for m in messages)

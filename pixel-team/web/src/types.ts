@@ -21,6 +21,25 @@ export type Task = {
   question: string | null;
   created_at: number;
 };
+export type HostCheck = {
+  recorded_at: number;
+  host: string;
+  ram_available_gib: number;
+  ram_total_gib: number;
+  disk_available_gib: number;
+  disk_total_gib: number;
+  cpu_idle_pct: number;
+  cpu_sample_seconds: number;
+  vcpus: number;
+};
+export type TaskResults = {
+  task: Pick<Task, "id" | "project_id" | "title" | "status" | "agent_id"> & {
+    project_name: string;
+  };
+  replies: { id: string; sender: string; text: string; created_at: number }[];
+  host_check: HostCheck | null;
+  can_measure: boolean;
+};
 export type Message = {
   id: string;
   sender: string;

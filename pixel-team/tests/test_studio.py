@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+
 from backend.app import create_app
 from backend.security import hash_password
 
@@ -58,6 +59,73 @@ def test_mutations_need_csrf(studio):
     client, _, _, _ = studio
     client.headers.pop("X-CSRF-Token")
     assert client.post("/api/projects", json={"name": "Blocked"}).status_code == 403
+
+
+def test_task_results_recover_a_legacy_reply_and_store_a_host_measurement(
+    studio, monkeypatch
+):
+    import time
+
+    import backend.app as application
+
+    client, app, _, password_hash = studio
+    monkeypatch.setenv("PIXEL_TASK_HOST_CHECKS", "1")
+
+    async def measure():
+        return {
+            "recorded_at": time.time(),
+            "ram_available_gib": 3.5,
+            "ram_total_gib": 8,
+            "disk_available_gib": 12,
+            "disk_total_gib": 75,
+            "cpu_idle_pct": 94,
+            "vcpus": 4,
+            "cpu_sample_seconds": 1,
+        }
+
+    monkeypatch.setattr(application, "sample_host", measure)
+    db = app.state.db
+    task_id = client.post(
+        "/api/tasks",
+        json={
+            "project_id": "default",
+            "title": "Serverni tekshiramiz",
+            "agent_id": "devops",
+        },
+    ).json()["id"]
+    now = time.time()
+    with db.connect() as conn:
+        conn.execute("UPDATE tasks SET status='review' WHERE id=?", (task_id,))
+        conn.execute(
+            "INSERT INTO jobs(id,project_id,agent_id,source_kind,reference_id,status,created_at,updated_at) VALUES (?,?,?,?,?,'done',?,?)",
+            ("old-job", "default", "devops", "task", task_id, now - 10, now),
+        )
+        conn.executemany(
+            "INSERT INTO job_steps(job_id,step,created_at) VALUES ('old-job',?,?)",
+            [("response", now - 2), ("saved", now)],
+        )
+        conn.execute(
+            "INSERT INTO messages VALUES (?,?,?,?,?)",
+            ("old-reply", "default", "devops", "Oldingi taklif.", now - 1),
+        )
+        conn.execute(
+            "INSERT INTO messages VALUES (?,?,?,?,?)",
+            ("chat-reply", "default", "devops", "Boshqa suhbat.", now + 1),
+        )
+    measured_app = create_app(db.path.parent, password_hash)
+    owner = TestClient(measured_app, base_url="http://127.0.0.1:8090")
+    endpoint = f"/api/tasks/{task_id}"
+    assert owner.get(endpoint + "/results").status_code == 401
+    auth = owner.post("/api/auth/login", json={"password": PASSWORD}).json()
+    assert owner.post(endpoint + "/host-check").status_code == 403
+    owner.headers["X-CSRF-Token"] = auth["csrf_token"]
+    assert [m["id"] for m in owner.get(endpoint + "/results").json()["replies"]] == [
+        "old-reply"
+    ]
+    actual = owner.post(endpoint + "/host-check")
+    assert actual.status_code == 200 and actual.json()["ram_available_gib"] == 3.5
+    assert owner.get(endpoint + "/results").json()["host_check"] == actual.json()
+    assert owner.get("/api/studio").json()["usage"]["calls"] == 0
 
 
 def test_cross_origin_write_denied(studio):

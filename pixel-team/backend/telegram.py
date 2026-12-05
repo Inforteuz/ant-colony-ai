@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .task_results import find_task, telegram_result
 from .team import TEAM_STAGES
 from .telegram_markdown import telegram_html, telegram_text
 from .telegram_status import next_progress, task_progress, team_status
@@ -346,6 +347,31 @@ class TelegramBridge:
                 delay = await self.update_progress(client) if self.connected else 4
                 await asyncio.sleep(delay)
 
+    async def typing(self, job):
+        if not self.connected:
+            return
+        with self.db.connect() as conn:
+            route = conn.execute(
+                "SELECT chat_id FROM telegram_routes WHERE job_id=?", (job["id"],)
+            ).fetchone()
+        if route is None or route["chat_id"] != self.chat_id:
+            return
+        async with httpx.AsyncClient(timeout=3, transport=self.transport) as client:
+            while self.connected:
+                try:
+                    await self.bot(
+                        client,
+                        job["agent_id"],
+                        "sendChatAction",
+                        {
+                            "chat_id": self.chat_id,
+                            "action": "typing",
+                        },
+                    )
+                except (httpx.HTTPError, KeyError, ValueError, TypeError):
+                    return
+                await asyncio.sleep(4)
+
     async def update_progress(self, client):
         with self.db.connect() as conn:
             pending = next_progress(conn, self.project, self.chat_id)
@@ -552,7 +578,7 @@ class TelegramBridge:
         username = self.supervisor_username
         if msg.get("text") and username:
             text = re.sub(
-                rf"^(/(?:task|pin|status|pause|stop))@{re.escape(username)}(?=\s|$)",
+                rf"^(/(?:task|pin|status|vazifa|pause|stop))@{re.escape(username)}(?=\s|$)",
                 r"\1",
                 text,
                 flags=re.IGNORECASE,
@@ -575,6 +601,22 @@ class TelegramBridge:
                     (update["id"],),
                 )
             return
+        if (
+            msg.get("text")
+            and classify(text.removeprefix("/urgent ").strip()) != "task"
+        ):
+            with self.db.connect() as conn:
+                task, note = find_task(conn, text)
+                if task or note:
+                    response = telegram_result(conn, task) if task else note
+                    publish(
+                        conn, self.db, "supervisor", self.chat_id, source_id, response
+                    )
+                    conn.execute(
+                        "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
+                        (update["id"],),
+                    )
+                    return
         note = ""
         attachment = None
         hour = datetime.now(ZoneInfo("Asia/Tashkent")).hour

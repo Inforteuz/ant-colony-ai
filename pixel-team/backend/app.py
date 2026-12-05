@@ -1,5 +1,6 @@
 """Pixel Team API. No imports, runtime state or tooling from Ant Colony."""
 
+import json
 import os
 import re
 import sqlite3
@@ -18,16 +19,18 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
+from .host_check import sample_host
 from .llm_runtime import TextRuntime
 from .project_source import project_brief
 from .providers import PROVIDER_ID, validate_endpoint
 from .runner import RunInput, RunnerClient
 from .security import AuthStore, OwnerAccessMiddleware, SecuritySettings, auth_router
+from .task_results import host_result, replies_for, task_record
 from .team import TASK_KINDS_SQL
 from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 load_dotenv(ROOT / ".env", override=False)
 
 
@@ -88,6 +91,7 @@ def create_app(
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
     db = Database(data / "team.sqlite3")
     runner = RunnerClient(os.getenv("PIXEL_RUNNER_SOCKET", ""), runner_transport)
+    host_checks = os.getenv("PIXEL_TASK_HOST_CHECKS", "") == "1"
     auth = AuthStore(data / "auth.sqlite3")
     settings = SecuritySettings(
         password_hash=password_hash
@@ -149,6 +153,7 @@ def create_app(
     )
     app.state.runtime = runtime
     telegram = TelegramBridge(db, runtime, telegram_transport)
+    runtime.typing = telegram.typing
     app.state.telegram = telegram
     app.router.routes[:] = [
         route
@@ -373,6 +378,62 @@ def create_app(
             "execution_started": False,
             "queued": queued,
         }
+
+    @app.get("/api/tasks/{task_id}/results")
+    def task_results(task_id: str):
+        with db.connect() as conn:
+            task = task_record(conn, task_id)
+            if task is None:
+                raise HTTPException(404, "Vazifa topilmadi")
+            return {
+                "task": dict(task),
+                "replies": replies_for(conn, task_id),
+                "host_check": host_result(conn, task_id),
+                "can_measure": host_checks
+                and task["agent_id"] == "devops"
+                and task["status"] != "cancelled",
+            }
+
+    @app.post("/api/tasks/{task_id}/host-check")
+    async def task_host_check(task_id: str):
+        with db.connect() as conn:
+            task = task_record(conn, task_id)
+        if task is None:
+            raise HTTPException(404, "Vazifa topilmadi")
+        if not host_checks or task["agent_id"] != "devops":
+            raise HTTPException(403, "Bu vazifa uchun server o‘lchovi yoqilmagan")
+        if task["status"] == "cancelled":
+            raise HTTPException(409, "Vazifa bekor qilingan")
+        try:
+            measured = await sample_host()
+        except (OSError, KeyError, ValueError, IndexError, ZeroDivisionError):
+            raise HTTPException(
+                503, "Server ko‘rsatkichlarini o‘qib bo‘lmadi"
+            ) from None
+        host = (
+            runtime.deployment_info()["server_ip"]
+            or urlsplit(settings.public_url).hostname
+            or "localhost"
+        )
+        recorded = measured.pop("recorded_at")
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = task_record(conn, task_id)
+            if current is None or current["status"] == "cancelled":
+                raise HTTPException(409, "Vazifa endi faol emas")
+            conn.execute(
+                "INSERT INTO task_host_checks VALUES (?,?,?,?) ON CONFLICT(task_id) DO UPDATE "
+                "SET host=excluded.host, recorded_at=excluded.recorded_at, measurements=excluded.measurements "
+                "WHERE excluded.recorded_at>=task_host_checks.recorded_at",
+                (task_id, host, recorded, json.dumps(measured)),
+            )
+            db.event(
+                conn,
+                "host_check_saved",
+                "Server o‘lchovi vazifaga biriktirildi.",
+                task["project_id"],
+            )
+            return host_result(conn, task_id)
 
     @app.post("/api/tasks/{task_id}/clarification")
     async def clarify_task(task_id: str, payload: ClarificationInput):
