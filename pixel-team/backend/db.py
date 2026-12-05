@@ -172,6 +172,18 @@ class Database:
                 PRAGMA user_version=7;
                 COMMIT;
                 """)
+            if version < 8:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE telegram_progress(
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+                    outbox_id TEXT UNIQUE NOT NULL REFERENCES telegram_outbox(id),
+                    last_text TEXT NOT NULL,
+                    closed INTEGER NOT NULL DEFAULT 0
+                );
+                PRAGMA user_version=8;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager

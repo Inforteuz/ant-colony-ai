@@ -303,3 +303,116 @@ def test_private_basic_group_owner_start_and_explicit_task(tmp_path, monkeypatch
             conn.execute("SELECT agent_id FROM telegram_outbox").fetchone()[0]
             == "supervisor"
         )
+
+
+def test_status_and_live_task_progress_follow_the_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+    monkeypatch.setenv("BOT_SUPERVISOR_TOKEN", "10001:synthetic-supervisor-test-token")
+    updates = []
+    model_calls = []
+
+    def telegram_api(request):
+        method = request.url.path.rsplit("/", 1)[-1]
+        payload = json.loads(request.content)
+        updates.append((method, payload))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 73}})
+
+    def llm_api(request):
+        model_calls.append(request)
+        reply = {"action": "proposal", "reply": "Sinov javobi."}
+        if len(model_calls) == 1:
+            reply.update(action="handoff", route="developer_qa")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": json.dumps(reply)}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+            },
+        )
+
+    app = create_app(
+        tmp_path,
+        llm_transport=httpx.MockTransport(llm_api),
+        telegram_transport=httpx.MockTransport(telegram_api),
+    )
+    db, runtime, bridge = app.state.db, app.state.runtime, app.state.telegram
+    db.save_setting(
+        "provider",
+        {"encrypted_key": runtime.cipher.encrypt(b"test").decode(), "model": "mock"},
+    )
+    bridge.supervisor_username = "test_supervisor"
+    base = {"chat": {"id": -700, "type": "group"}, "date": int(time.time())}
+
+    def accept(number, text, sender=123):
+        bridge.accept_updates(
+            [
+                {
+                    "update_id": number,
+                    "message": {
+                        **base,
+                        "message_id": number,
+                        "text": text,
+                        "from": {"id": sender},
+                    },
+                }
+            ]
+        )
+
+    async def process():
+        async with httpx.AsyncClient(transport=bridge.transport) as client:
+            accept(1, "/status", sender=345)
+            assert bridge.pending("telegram_inbox", "queued", "processing") is None
+            accept(2, "/task Bitta misol")
+            await bridge.handle(
+                client, bridge.pending("telegram_inbox", "queued", "processing")
+            )
+            await bridge.deliver(
+                client, bridge.pending("telegram_outbox", "queued", "sending")
+            )
+            assert updates[0][0] == "sendMessage"
+            assert "Supervisor · reja · navbatda" in updates[0][1]["text"]
+            await bridge.update_progress(client)
+            assert len(updates) == 1
+
+            first = runtime.next_job()
+            await bridge.update_progress(client)
+            assert updates[-1][0] == "editMessageText"
+            assert "ma’lumotlarini yig‘ayapti" in updates[-1][1]["text"]
+
+            accept(3, "/status@test_supervisor")
+            await bridge.handle(
+                client, bridge.pending("telegram_inbox", "queued", "processing")
+            )
+            await bridge.deliver(
+                client, bridge.pending("telegram_outbox", "queued", "sending")
+            )
+            status = updates[-1][1]
+            assert status["reply_parameters"]["message_id"] == 3
+            assert (
+                "Supervisor · reja · loyiha ma’lumotlarini yig‘ayapti" in status["text"]
+            )
+            for name in ("Developer", "QA Engineer", "DevOps", "Security"):
+                assert name + " · kutmoqda" in status["text"]
+            assert not model_calls
+
+            await runtime.execute(first)
+            await bridge.update_progress(client)
+            assert "Developer · yechim · navbatda" in updates[-1][1]["text"]
+            for _ in range(3):
+                await runtime.execute(runtime.next_job())
+            await bridge.update_progress(client)
+            final = updates[-1][1]["text"]
+            assert "Ko‘rib chiqishga tayyor" in final
+            assert "QA Engineer · tekshiruv · tayyor" in final
+            assert "Supervisor · xulosa · tayyor" in final
+            assert all(
+                body["message_id"] == 73
+                for method, body in updates
+                if method == "editMessageText"
+            )
+
+    asyncio.run(process())
+    assert len(model_calls) == 4
+    assert len(db.snapshot("default")["tasks"]) == 1

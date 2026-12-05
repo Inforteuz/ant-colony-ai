@@ -1353,8 +1353,9 @@ export default function App() {
             </p>
             <p>
               Telegram’da agentga reply qiling yoki nomini boshida yozing.
-              <code> /task </code> jamoaga vazifa ochadi. Xabarni mahkamlash
-              uchun unga reply qilib <code>/pin</code> yozing.
+              <code> /task </code> jamoaga vazifa ochadi, <code>/status</code>{" "}
+              agentlarning holatini ko‘rsatadi. Xabarni mahkamlash uchun unga
+              reply qilib <code>/pin</code> yozing.
             </p>
             <p>
               Runner’da loyiha uchun ruxsat berilgan amallar ishlaydi. Test va

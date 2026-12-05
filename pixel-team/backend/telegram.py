@@ -18,6 +18,7 @@ import httpx
 
 from .team import TEAM_STAGES
 from .telegram_markdown import telegram_html, telegram_text
+from .telegram_status import next_progress, task_progress, team_status
 
 ROLES = ("supervisor", "developer", "qa", "devops", "security")
 MENTION = re.compile(
@@ -90,10 +91,12 @@ def classify(text, attached=False):
 
 
 def publish(conn, db, agent, chat_id, reply_to, text):
+    outbox_id = db.id()
     conn.execute(
         "INSERT INTO telegram_outbox VALUES (?,?,?,?,?,'queued',?,NULL)",
-        (db.id(), agent, chat_id, reply_to, text, time.time()),
+        (outbox_id, agent, chat_id, reply_to, text, time.time()),
     )
+    return outbox_id
 
 
 class TelegramBridge:
@@ -141,6 +144,7 @@ class TelegramBridge:
         self.tasks = [
             asyncio.create_task(self.poll()),
             asyncio.create_task(self.process()),
+            asyncio.create_task(self.track_progress()),
         ]
 
     async def stop(self):
@@ -336,6 +340,58 @@ class TelegramBridge:
                 (status, message_id, row["id"]),
             )
 
+    async def track_progress(self):
+        async with httpx.AsyncClient(timeout=8, transport=self.transport) as client:
+            while True:
+                delay = await self.update_progress(client) if self.connected else 4
+                await asyncio.sleep(delay)
+
+    async def update_progress(self, client):
+        with self.db.connect() as conn:
+            pending = next_progress(conn, self.project, self.chat_id)
+        if pending is None:
+            return 4
+        card, text = pending
+        closed = card["status"] in {"cancelled", "done"}
+        try:
+            await self.bot(
+                client,
+                "supervisor",
+                "editMessageText",
+                {
+                    "chat_id": self.chat_id,
+                    "message_id": card["telegram_message_id"],
+                    "text": telegram_html(text),
+                    "parse_mode": "HTML",
+                    "link_preview_options": {"is_disabled": True},
+                },
+            )
+        except httpx.HTTPStatusError as error:
+            response = error.response
+            if (
+                response.status_code == 400
+                and "message is not modified" in response.text.lower()
+            ):
+                pass
+            elif response.status_code in {400, 403, 404}:
+                closed = True
+            elif response.status_code == 429:
+                try:
+                    delay = int(response.json()["parameters"]["retry_after"])
+                except (KeyError, TypeError, ValueError):
+                    delay = 15
+                return max(4, min(60, delay))
+            else:
+                return 15
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return 15
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE telegram_progress SET last_text=?,closed=? WHERE task_id=?",
+                (text, int(closed), card["task_id"]),
+            )
+        return 4
+
     async def pin_reply(self, client, update, msg):
         target = msg.get("reply_to_message") or {}
         message_id = target.get("message_id")
@@ -496,13 +552,28 @@ class TelegramBridge:
         username = self.supervisor_username
         if msg.get("text") and username:
             text = re.sub(
-                rf"^(/(?:task|pin|pause|stop))@{re.escape(username)}(?=\s|$)",
+                rf"^(/(?:task|pin|status|pause|stop))@{re.escape(username)}(?=\s|$)",
                 r"\1",
                 text,
                 flags=re.IGNORECASE,
             )
         if msg.get("text") and text.casefold() == "/pin":
             await self.pin_reply(client, update, msg)
+            return
+        if msg.get("text") and text.casefold() == "/status":
+            with self.db.connect() as conn:
+                publish(
+                    conn,
+                    self.db,
+                    "supervisor",
+                    self.chat_id,
+                    source_id,
+                    team_status(conn, self.project),
+                )
+                conn.execute(
+                    "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
+                    (update["id"],),
+                )
             return
         note = ""
         attachment = None
@@ -547,7 +618,7 @@ class TelegramBridge:
         if is_start:
             note = (
                 "Guruh ulandi. Savol yozing, agentga reply qiling yoki /task bilan ish oching. "
-                "Ikki fikr kerak bo‘lsa, @developer+qa deb boshlang."
+                "Jamoa holati uchun /status yozing. Ikki fikr kerak bo‘lsa, @developer+qa deb boshlang."
             )
         intent = classify(text, bool(attachment))
         # Voice always enters chat. Only typed task requests create board items.
@@ -670,6 +741,20 @@ class TelegramBridge:
                         "INSERT INTO telegram_routes VALUES (?,?,?,?,NULL)",
                         (job["id"], self.chat_id, source_id, peer),
                     )
+                    if explicit_task:
+                        progress = task_progress(conn, reference, "new")
+                        outbox_id = publish(
+                            conn,
+                            self.db,
+                            "supervisor",
+                            self.chat_id,
+                            source_id,
+                            progress,
+                        )
+                        conn.execute(
+                            "INSERT INTO telegram_progress(task_id,outbox_id,last_text) VALUES (?,?,?)",
+                            (reference, outbox_id, progress),
+                        )
                 else:
                     if explicit_task:
                         conn.execute(

@@ -102,6 +102,10 @@ a Developer proposal and one QA reply. `/task` starts a task review, `/pause`
 pauses the project and `/urgent` bypasses quiet hours. With social replies
 enabled, a greeting or thanks gets a brief local reply and uses zero AI calls.
 
+`/status` reports the linked project's five roles from the job queue. Telegram
+tasks get one progress message, which Supervisor edits as roles and stages
+change. Both the status reply and progress updates use zero model requests.
+
 For pinning, give only the Supervisor bot the Telegram **Pin messages** right.
 The owner replies to a message with `/pin`. Agent formatting is rendered in
 Telegram. The owner can download saved Telegram attachments in Settings. ZIPs
