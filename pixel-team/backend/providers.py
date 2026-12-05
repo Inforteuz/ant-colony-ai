@@ -22,6 +22,10 @@ BUILTIN_ORIGINS = {
 PROVIDER_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
+def is_claude(model):
+    return model.casefold().rsplit("/", 1)[-1].startswith("claude-")
+
+
 def validate_endpoint(value):
     endpoint = value.rstrip("/")
     parsed = urlsplit(endpoint)
@@ -112,14 +116,22 @@ class Providers:
             model,
             config["adapter"] == "deepseek",
             self.transport,
+            compact_claude=(
+                is_claude(model)
+                and config["id"]
+                in os.getenv("PIXEL_CLAUDE_COMPACT_PROVIDERS", "").split()
+            ),
         )
 
 
 class OpenAICompatible:
-    def __init__(self, base_url, key, model, deepseek, transport):
+    def __init__(
+        self, base_url, key, model, deepseek, transport, *, compact_claude=False
+    ):
         self.base_url, self.model = base_url, model
         self.headers = {"Authorization": "Bearer " + key}
         self.deepseek, self.transport = deepseek, transport
+        self.compact_claude = compact_claude
 
     async def complete(self, messages, max_tokens, *, json_object=False):
         body = {"model": self.model, "messages": messages, "stream": False}
@@ -133,6 +145,8 @@ class OpenAICompatible:
                 if urlsplit(self.base_url).hostname == "api.openai.com"
                 else "max_tokens"
             ] = max_tokens
+            if self.compact_claude:
+                body["thinking"] = {"type": "disabled"}
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(90, connect=10),
             transport=self.transport,

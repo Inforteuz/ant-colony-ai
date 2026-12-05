@@ -12,7 +12,7 @@ from cryptography.fernet import InvalidToken
 
 from .dialogue import style_example
 from .project_source import project_brief
-from .providers import Providers
+from .providers import Providers, is_claude
 from .team import (
     ROUTES,
     SKILLS,
@@ -601,10 +601,13 @@ class TextRuntime:
                 messages[-1]["content"],
                 re.IGNORECASE,
             )
-            output_limit = min(
-                limits["max_output_tokens"],
-                384 if detailed or stage in (*TEAM_STAGES, "task") else 192,
+            long_turn = detailed or stage in (*TEAM_STAGES, "task")
+            output_cap = (
+                (512 if long_turn else 384)
+                if is_claude(model)
+                else (384 if long_turn else 192)
             )
+            output_limit = min(limits["max_output_tokens"], output_cap)
             bound = (
                 len(json.dumps(messages, ensure_ascii=False).encode()) + output_limit
             )

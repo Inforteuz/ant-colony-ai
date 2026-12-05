@@ -64,6 +64,9 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
   On single-provider installations, set `PIXEL_PROVIDER_LOCK` to
   `provider-id=https://provider.example/v1` to require that exact provider and
   endpoint for all five roles.
+  OpenAI-compatible gateways that accept Claude's disabled-thinking flag can
+  be listed by provider ID in `PIXEL_CLAUDE_COMPACT_PROVIDERS`. Visible answers
+  stay short, while the request cap leaves room for provider-reported reasoning.
 - Agent answers use rendered GFM Markdown and explicit no-chain-of-thought,
   concise-response rules. Reasoning wrappers are discarded before persistence.
 - Agents receive the configured server facts. Runner-related questions can include

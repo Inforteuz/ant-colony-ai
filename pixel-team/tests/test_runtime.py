@@ -295,7 +295,10 @@ def test_interrupted_job_is_paused_not_replayed(tmp_path, password_hash):
             (time.time(),),
         )
     with TestClient(app, base_url="http://127.0.0.1:8090") as client:
-        result = client.post("/api/auth/login", json={"password": PASSWORD})
+        assert (
+            client.post("/api/auth/login", json={"password": PASSWORD}).status_code
+            == 200
+        )
         data = client.get("/api/studio").json()
         assert (
             data["jobs"][0]["status"] == "paused"
@@ -406,11 +409,15 @@ def test_deployment_provider_lock_blocks_other_ids_and_endpoints(
     endpoint = "https://api.smartface.uz/v1"
     monkeypatch.setenv("PIXEL_PROVIDER_ORIGINS", "https://api.smartface.uz")
     monkeypatch.setenv("PIXEL_PROVIDER_LOCK", "smartface=" + endpoint)
+    monkeypatch.setenv("PIXEL_CLAUDE_COMPACT_PROVIDERS", "smartface")
     calls = []
 
     def handler(request):
         assert request.url.host == "api.smartface.uz"
         assert request.headers["Authorization"] == "Bearer synthetic-smartface"
+        body = json.loads(request.content)
+        assert body["max_tokens"] == 384
+        assert body["thinking"] == {"type": "disabled"}
         calls.append(request.url.path)
         return response()
 
@@ -441,6 +448,12 @@ def test_deployment_provider_lock_blocks_other_ids_and_endpoints(
         assert status["integrations"]["provider_locked"]
         assert [provider["id"] for provider in status["providers"]] == ["smartface"]
         assert {agent["provider_id"] for agent in status["agents"]} == {"smartface"}
+        assert (
+            client.patch(
+                "/api/agents/qa", json={"model": "claude-sonnet-5-5"}
+            ).status_code
+            == 200
+        )
         assert client.post(
             "/api/messages", json={"project_id": "default", "text": "@qa Sinov"}
         ).json()["queued"]
