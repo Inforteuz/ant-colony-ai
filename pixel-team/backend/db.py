@@ -196,6 +196,19 @@ class Database:
                 PRAGMA user_version=9;
                 COMMIT;
                 """)
+            if version < 10:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE telegram_inbox ADD COLUMN chat_id INTEGER;
+                ALTER TABLE telegram_inbox ADD COLUMN message_id INTEGER;
+                UPDATE telegram_inbox
+                SET chat_id=json_extract(payload,'$.chat.id'),
+                    message_id=json_extract(payload,'$.message_id')
+                WHERE status='queued';
+                CREATE UNIQUE INDEX telegram_chat_message ON telegram_inbox(chat_id,message_id);
+                PRAGMA user_version=10;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager

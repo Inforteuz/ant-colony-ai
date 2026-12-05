@@ -3,11 +3,12 @@ import io
 import json
 import time
 import zipfile
+from datetime import datetime
 
 import httpx
 
 from backend.app import create_app
-from backend.telegram import safe_zip
+from backend.telegram import ROLES, safe_zip
 from backend.telegram_markdown import telegram_html, telegram_text
 
 
@@ -637,7 +638,129 @@ def test_short_owner_followups_recover_studio_task_and_call_devops(
     assert len(replies) == 5
     assert all("Server o‘lchovi" in row["text"] for row in replies[:2])
     assert "HTTP 200" in replies[2]["text"] and "server tarmog‘i" in replies[2]["text"]
-    assert all(
-        row["agent_id"] == "devops" and "HTTP 200" in row["text"] for row in replies[3:]
+    assert replies[3]["agent_id"] == "devops" and "HTTP 200" in replies[3]["text"]
+    assert tuple(replies[4]) == ("devops", "Shu yerdaman. Nima gap?")
+
+
+def test_role_pollers_deliver_mentions_and_replies_once_during_quiet_hours(
+    tmp_path, monkeypatch
+):
+    class Night(datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2026, 12, 5, 1, tzinfo=tz)
+
+    monkeypatch.setattr("backend.telegram.datetime", Night)
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "1")
+    identifiers = {role: 10001 + i for i, role in enumerate(ROLES)}
+    bot_roles = {str(bot_id): role for role, bot_id in identifiers.items()}
+    for role, bot_id in identifiers.items():
+        monkeypatch.setenv(
+            f"BOT_{role.upper()}_TOKEN", f"{bot_id}:synthetic-role-testing-token"
+        )
+    group = {"id": -700, "type": "group"}
+    base = {"chat": group, "date": int(time.time()), "from": {"id": 123}}
+    launch = asyncio.Event()
+    sent = []
+
+    def update(i, text, **extra):
+        return {
+            "update_id": i,
+            "message": {**base, "message_id": i, "text": text, **extra},
+        }
+
+    qa_reply = {
+        "chat": group,
+        "message_id": 55,
+        "from": {"id": identifiers["qa"], "is_bot": True},
+    }
+    inbox = {
+        "supervisor": [
+            update(61, "DevOps qani chatga aloqaga chiqsin!"),
+            update(62, "@devops_bot, salom"),
+            update(65, "Jamoa haqida oddiy gap"),
+        ],
+        "devops": [update(62, "@devops_bot, salom")],
+        "qa": [
+            update(63, "Qaysi test kerak?", reply_to_message=qa_reply),
+            update(66, "@qa_bot Qaysi test yetmayapti?"),
+        ],
+        "developer": [update(64, "/task@developer_bot Sinov taklifi")],
+    }
+
+    async def telegram_api(request):
+        ident, method = request.url.path[4:].split("/", 1)
+        role = bot_roles[ident.partition(":")[0]]
+        payload = json.loads(request.content)
+        if method == "getMe":
+            result = {"username": f"{role}_bot"}
+        elif method == "getChat":
+            result = group
+        elif method == "getUpdates":
+            await launch.wait()
+            result = [
+                item
+                for item in inbox.get(role, ())
+                if item["update_id"] >= payload["offset"]
+            ]
+        elif method == "sendMessage":
+            sent.append(
+                (role, payload["reply_parameters"]["message_id"], payload["text"])
+            )
+            result = {"message_id": 1000 + len(sent)}
+        else:
+            raise AssertionError(method)
+        return httpx.Response(200, json={"ok": True, "result": result})
+
+    def model_api(_request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "**Test** tayyor."}}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 5},
+            },
+        )
+
+    app = create_app(
+        tmp_path,
+        llm_transport=httpx.MockTransport(model_api),
+        telegram_transport=httpx.MockTransport(telegram_api),
     )
+    bridge, db, runtime = app.state.telegram, app.state.db, app.state.runtime
+    db.save_setting(
+        "provider",
+        {"encrypted_key": runtime.cipher.encrypt(b"test").decode(), "model": "mock"},
+    )
+
+    async def process():
+        await bridge.start()
+        try:
+            while len(bridge.usernames) != len(ROLES):
+                await asyncio.sleep(0.01)
+            launch.set()
+            while len(db.snapshot("default")["jobs"]) != 3:
+                await asyncio.sleep(0.01)
+            for _ in range(3):
+                await runtime.execute(runtime.next_job())
+            while not any(role == "qa" and source == 66 for role, source, _ in sent):
+                await asyncio.sleep(0.01)
+            assert bridge.state()["online_roles"] == list(ROLES)
+        finally:
+            await bridge.stop()
+
+    async def run():
+        await asyncio.wait_for(process(), timeout=5)
+
+    asyncio.run(run())
+    assert [role for role, source, _ in sent if source == 62] == ["devops"]
+    assert ("devops", 61, "Shu yerdaman. Nima gap?") in sent
+    assert ("qa", 63, "<b>Test</b> tayyor.") in sent
+    assert ("qa", 66, "<b>Test</b> tayyor.") in sent
+    assert not any(source == 65 for _, source, _ in sent)
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM telegram_inbox").fetchone()[0] == 6
+        task = conn.execute("SELECT agent_id,title FROM tasks").fetchone()
+        assert tuple(task) == ("developer", "Sinov taklifi")
     assert app.state.runtime.next_job() is None

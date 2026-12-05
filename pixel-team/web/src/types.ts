@@ -83,6 +83,7 @@ export type Studio = {
       connected: boolean;
       voice: boolean;
       bots: number;
+      online_roles: string[];
     };
     github: boolean;
     executor: boolean;

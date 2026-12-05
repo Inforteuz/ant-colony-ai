@@ -69,16 +69,19 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
 - Agents receive the configured server facts. Runner-related questions can include
   recent recorded results for the active project. The owner launches registered
   server actions from the Runner tab.
-- The office has light and dark themes, a full-width chat mode, a mobile navigation
-  bar and an activity view with per-role steps and the recorded model per turn.
+- Studio has light and dark themes, a dedicated chat page, a mobile navigation bar
+  and an activity view with per-role steps and the recorded model per turn.
+  The office overview links directly to recent task results.
 
 ## Telegram and voice
 
-Create five bots with BotFather and add them to a private group or supergroup. The
-Supervisor is the only polling bot. It needs privacy mode disabled by the owner
-for regular group messages and voice notes. Leave privacy mode enabled for the
-other four. Use dedicated bot tokens and remove any webhook from the Supervisor
-before starting the poller.
+Create five bots with BotFather and add them to a private group or supergroup.
+Each bot polls its own Telegram updates. Disable the Supervisor's group privacy
+mode for general group messages and voice notes. The four other bots can leave
+privacy enabled for directed replies and bot commands. Remove existing webhooks
+from all five bots before starting the pollers. Studio Settings shows which
+bots are polling. Pixel Team processes only the configured owner's messages
+in the configured private group.
 
 Set these variables in the private service environment, never in the repository:
 
@@ -100,10 +103,13 @@ saved as ordinary chat. The audio bytes are not retained by Pixel Team.
 The Studio switch for paid AI calls also disables transcription. Use a key
 authorized for audio, separate from the offline dataset generation.
 
-Use `@qa` or reply to a bot to continue with that role. `@developer+qa` asks for
-a Developer proposal and one QA reply. `/task` starts a task review, `/pause`
-pauses the project and `/urgent` bypasses quiet hours. With social replies
-enabled, a greeting or thanks gets a brief local reply and uses zero AI calls.
+Use `@qa`, mention the bot's Telegram username, or reply to it to continue
+with that role. A call such as `DevOps qani?` gets a short reply from DevOps
+without a model request. `@developer+qa` asks for a Developer proposal and one
+QA reply. `/task` starts a team review and `/task@bot_username` assigns that
+role. `/pause` pauses the project. Directed messages, typed tasks, and
+`/urgent` work during quiet hours. With social replies enabled, undirected
+greetings and thanks also get a brief local reply outside quiet hours.
 
 `/status` reports the linked project's five roles from the job queue. Telegram
 tasks get one progress message, which Supervisor edits as roles and stages

@@ -40,9 +40,11 @@ const stages: Record<string, string> = {
 export default function ActivityPanel({
   data,
   compact = false,
+  limit = compact ? 5 : 25,
 }: {
   data: Studio;
   compact?: boolean;
+  limit?: number;
 }) {
   const [role, setRole] = useState("");
   const [opened, setOpened] = useState<string | null>(null);
@@ -58,7 +60,7 @@ export default function ActivityPanel({
   }, [data.job_steps]);
   const jobs = data.jobs
     .filter((job) => !role || job.agent_id === role)
-    .slice(0, compact ? 5 : 25);
+    .slice(0, limit);
   const expanded =
     opened ?? jobs.find((job) => job.status === "running")?.id ?? jobs[0]?.id;
   return (

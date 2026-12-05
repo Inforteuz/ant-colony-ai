@@ -25,8 +25,16 @@ ROLE = r"(?P<role>" + "|".join(ALIASES) + ")"
 HANDOFF = re.compile(
     r"^(?:(?:buni|shuni) )?"
     + ROLE
-    + r"(?:(?:dan| dan) sora(?:ng)?|(?:ga| ga) (?:ayt|uzat|yubor)(?:ing)?| qani(?: .*)?| (?:chatga )?(?:aloqaga chiqsin|javob bersin|yozsin))$"
+    + r"(?:(?:dan| dan) sora(?:ng)?|(?:ga| ga) (?:ayt|uzat|yubor)(?:ing)?)$"
 )
+CALL_WORDS = (
+    r"(?:qani )?(?:shu yerdami(?:san|siz)?|bormi(?:san|siz)?"
+    r"|(?:chatga )?(?:aloqaga chiq(?:sin|ing)?|chiq(?:sin|ing)?|"
+    r"javob ber(?:sin|ing)?|yoz(?:sin|ing)?))"
+)
+ROLE_CALL = re.compile(ROLE + rf"(?: qani| {CALL_WORDS})?")
+BARE_CALL = re.compile(rf"(?:qani|{CALL_WORDS})?")
+DIRECT_ROLE = re.compile(r"^" + ROLE + r"\s*[,!:—–]\s*", re.IGNORECASE)
 FOLLOWUP = re.compile(
     r"\b(?:webdan|vebdan|studiodan|saytdan) (?:kor\w*|tekshir\w*|top\w*)\b"
     r"|\b(?:tekshiruv\w*|natija\w*|vazifa\w*|ish) (?:bajar\w*|bit\w*|chiq\w*|tayyor\w*)\b"
@@ -42,6 +50,20 @@ FOCUS_AGE = 12 * 3600
 def requested_role(text):
     match = HANDOFF.fullmatch(key(text))
     return ALIASES[match["role"]] if match else None
+
+
+def direct_role(text):
+    call = ROLE_CALL.fullmatch(key(text))
+    if call:
+        return ALIASES[call["role"]], ""
+    address = DIRECT_ROLE.match(text)
+    if address:
+        return ALIASES[address["role"].casefold()], text[address.end() :].strip()
+    return None, text
+
+
+def is_role_call(text):
+    return BARE_CALL.fullmatch(key(text)) is not None
 
 
 def focus_key(chat, owner):

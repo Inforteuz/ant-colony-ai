@@ -23,6 +23,8 @@ from .telegram_context import (
     FOLLOWUP,
     PUBLIC_CHECK,
     check_public_studio,
+    direct_role,
+    is_role_call,
     remember,
     requested_role,
     resolve_followup,
@@ -31,12 +33,10 @@ from .telegram_markdown import telegram_html, telegram_text
 from .telegram_status import next_progress, task_progress, team_status
 
 ROLES = ("supervisor", "developer", "qa", "devops", "security")
-MENTION = re.compile(
-    r"^@(" + "|".join(ROLES) + r")(?:\+(" + "|".join(ROLES) + r"))?\b", re.IGNORECASE
-)
+MENTION = re.compile(r"(?<![\w@])@([a-z0-9_]+)(?:\+([a-z0-9_]+))?", re.I | re.ASCII)
+BOT_COMMAND = re.compile(r"^(/\w+)@([a-z0-9_]+)(?=\s|$)", re.I | re.ASCII)
 TASK_COMMAND = re.compile(
-    r"^(?:@(?:supervisor|developer|qa|devops|security)\s+)?/task[ \t]+(?=\S)",
-    re.IGNORECASE,
+    r"^(?:@(?:" + "|".join(ROLES) + r")\s+)?/task[ \t]+(?=\S)", re.I
 )
 BOTS = re.compile(r"\d{5,}:[A-Za-z0-9_-]{20,}")
 FILES = {
@@ -123,7 +123,10 @@ class TelegramBridge:
         self.owner_id = self.integer("OWNER_TELEGRAM_USER_ID")
         self.tasks = []
         self.connected = False
+        self.online = set()
+        self.usernames = {}
         self.supervisor_username = ""
+        self.role_poll_since = None
 
     @staticmethod
     def integer(name):
@@ -144,6 +147,10 @@ class TelegramBridge:
     async def start(self):
         if not self.configured:
             return
+        self.role_poll_since = self.db.setting("telegram_role_poll_since")
+        if self.role_poll_since is None:
+            self.role_poll_since = int(time.time())
+            self.db.save_setting("telegram_role_poll_since", self.role_poll_since)
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE telegram_inbox SET status='unknown',payload='{}' WHERE status='processing'"
@@ -152,7 +159,7 @@ class TelegramBridge:
                 "UPDATE telegram_outbox SET status='unknown' WHERE status='sending'"
             )
         self.tasks = [
-            asyncio.create_task(self.poll()),
+            *(asyncio.create_task(self.poll(role)) for role in ROLES),
             asyncio.create_task(self.process()),
             asyncio.create_task(self.track_progress()),
         ]
@@ -162,6 +169,8 @@ class TelegramBridge:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         self.tasks.clear()
+        self.online.clear()
+        self.connected = False
 
     def state(self):
         return {
@@ -169,15 +178,14 @@ class TelegramBridge:
             "connected": self.connected,
             "voice": bool(self.configured and self.key),
             "bots": sum(bool(BOTS.fullmatch(t)) for t in self.tokens.values()),
+            "online_roles": [role for role in ROLES if role in self.online],
         }
 
-    @property
-    def bot_id(self):
-        return self.tokens["supervisor"].partition(":")[0]
+    def bot_id(self, role):
+        return self.tokens[role].partition(":")[0]
 
-    @property
-    def offset_key(self):
-        return f"telegram_offset:{self.bot_id}"
+    def offset_key(self, role):
+        return f"telegram_offset:{self.bot_id(role)}"
 
     async def bot(self, client, role, method, payload):
         result = await client.post(
@@ -202,7 +210,7 @@ class TelegramBridge:
             and time.time() - msg.get("date", 0) <= 86400
         )
 
-    def accept_updates(self, updates):
+    def accept_updates(self, updates, role="supervisor"):
         with self.db.connect() as conn:
             for update in updates:
                 msg = update.get("message", {})
@@ -210,26 +218,49 @@ class TelegramBridge:
                     continue
                 if not any(k in msg for k in ("text", "voice", "photo", "document")):
                     continue
+                text = (msg.get("text") or msg.get("caption") or "").strip()
+                addressed, _, body, _ = self.address(text)
+                if addressed is None and (
+                    BOT_COMMAND.match(body) or MENTION.match(body)
+                ):
+                    continue
+                if role != "supervisor" and (
+                    (
+                        self.role_poll_since is not None
+                        and msg["date"] < self.role_poll_since
+                    )
+                    or (addressed or self.replied_agent(msg)) != role
+                ):
+                    continue
                 conn.execute(
-                    "INSERT OR IGNORE INTO telegram_inbox(bot_id,update_id,payload,status,created_at) "
-                    "VALUES (?,?,?,'queued',?)",
-                    (self.bot_id, update["update_id"], json.dumps(msg), time.time()),
+                    "INSERT OR IGNORE INTO telegram_inbox(bot_id,update_id,payload,status,created_at,chat_id,message_id) "
+                    "VALUES (?,?,?,'queued',?,?,?)",
+                    (
+                        self.bot_id(role),
+                        update["update_id"],
+                        json.dumps(msg),
+                        time.time(),
+                        self.chat_id,
+                        msg["message_id"],
+                    ),
                 )
             if updates:
                 conn.execute(
                     "INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (self.offset_key, str(max(u["update_id"] for u in updates) + 1)),
+                    (
+                        self.offset_key(role),
+                        str(max(u["update_id"] for u in updates) + 1),
+                    ),
                 )
 
-    async def poll(self):
+    async def poll(self, role):
         async with httpx.AsyncClient(timeout=30, transport=self.transport) as client:
             while True:
                 try:
-                    if not self.connected:
-                        me = await self.bot(client, "supervisor", "getMe", {})
-                        self.supervisor_username = me["username"].casefold()
+                    if role not in self.online:
+                        me = await self.bot(client, role, "getMe", {})
                         group = await self.bot(
-                            client, "supervisor", "getChat", {"chat_id": self.chat_id}
+                            client, role, "getChat", {"chat_id": self.chat_id}
                         )
                         if (
                             group["type"] not in {"group", "supergroup"}
@@ -237,23 +268,29 @@ class TelegramBridge:
                             or group.get("active_usernames")
                         ):
                             raise ValueError("private_group_required")
+                        username = me["username"].casefold()
+                        self.usernames[username] = role
+                        if role == "supervisor":
+                            self.supervisor_username = username
                     updates = await self.bot(
                         client,
-                        "supervisor",
+                        role,
                         "getUpdates",
                         {
-                            "offset": self.db.setting(self.offset_key, 0),
+                            "offset": self.db.setting(self.offset_key(role), 0),
                             "timeout": 20,
                             "allowed_updates": ["message"],
                             "limit": 30,
                         },
                     )
-                    self.accept_updates(updates)
+                    self.accept_updates(updates, role)
+                    self.online.add(role)
                     self.connected = True
                     if not updates:
                         await asyncio.sleep(0.2)
                 except (httpx.HTTPError, ValueError, KeyError, TypeError):
-                    self.connected = False
+                    self.online.discard(role)
+                    self.connected = bool(self.online)
                     await asyncio.sleep(5)
 
     def pending(self, table, queued, processing):
@@ -341,6 +378,14 @@ class TelegramBridge:
                 payload["text"] = plain
                 msg = await self.bot(client, row["agent_id"], "sendMessage", payload)
             status, message_id = "sent", msg["message_id"]
+        except httpx.HTTPStatusError as error:
+            # A definitive Telegram rejection has no delivered message.
+            status = (
+                "failed"
+                if error.response.status_code in {400, 401, 403, 404}
+                else "unknown"
+            )
+            message_id = None
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             # Retrying a timed-out send can duplicate a delivered message.
             status, message_id = "unknown", None
@@ -349,6 +394,25 @@ class TelegramBridge:
                 "UPDATE telegram_outbox SET status=?,telegram_message_id=? WHERE id=?",
                 (status, message_id, row["id"]),
             )
+            if status != "sent":
+                name = conn.execute(
+                    "SELECT name FROM agents WHERE id=?", (row["agent_id"],)
+                ).fetchone()["name"]
+                notice = (
+                    f"{name} javobini Telegram qabul qilmadi. Botning guruhdagi ruxsatini tekshiring."
+                    if status == "failed"
+                    else f"{name} javobi Telegram’ga yetganini tasdiqlab bo‘lmadi."
+                )
+                self.db.event(conn, "telegram_delivery_error", notice, self.project)
+                if status == "failed" and row["agent_id"] != "supervisor":
+                    publish(
+                        conn,
+                        self.db,
+                        "supervisor",
+                        row["chat_id"],
+                        row["reply_to"],
+                        notice,
+                    )
 
     async def track_progress(self):
         async with httpx.AsyncClient(timeout=8, transport=self.transport) as client:
@@ -481,22 +545,50 @@ class TelegramBridge:
     def replied_agent(self, msg):
         author = (msg.get("reply_to_message") or {}).get("from") or {}
         if not author.get("is_bot"):
-            return "supervisor"
+            return None
         return next(
-            (
-                role
-                for role, token in self.tokens.items()
-                if token.partition(":")[0] == str(author.get("id"))
-            ),
-            "supervisor",
+            (role for role in ROLES if self.bot_id(role) == str(author.get("id"))),
+            None,
         )
 
-    async def download(self, client, item):
+    def address(self, text):
+        urgent = text.casefold().startswith("/urgent ")
+        if urgent:
+            text = text[len("/urgent ") :].strip()
+        if command := BOT_COMMAND.match(text):
+            name = command[2].lower()
+            role = self.usernames.get(name)
+            if name == self.supervisor_username:
+                role = "supervisor"
+            if role:
+                return role, None, command[1] + text[command.end() :], urgent
+            return None, None, text, urgent
+        for mention in MENTION.finditer(text):
+            name = mention[1].lower()
+            role = self.usernames.get(name)
+            if not mention.start() and name in ROLES:
+                role = name
+            if role:
+                peer = (mention[2] or "").lower()
+                body = (
+                    (text[: mention.start()] + text[mention.end() :])
+                    .strip()
+                    .strip(",:—–")
+                    .strip()
+                )
+                return (
+                    role,
+                    peer if peer in ROLES and peer != role else None,
+                    body,
+                    urgent,
+                )
+        role, body = direct_role(text)
+        return role, None, body, urgent
+
+    async def download(self, client, item, role):
         if item.get("file_size", 0) > MAX_FILE:
             raise ValueError("attachment_size")
-        result = await self.bot(
-            client, "supervisor", "getFile", {"file_id": item["file_id"]}
-        )
+        result = await self.bot(client, role, "getFile", {"file_id": item["file_id"]})
         path = result["file_path"]
         if not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", path) or path.split("/")[
             -1
@@ -505,7 +597,7 @@ class TelegramBridge:
         data = bytearray()
         async with client.stream(
             "GET",
-            f"https://api.telegram.org/file/bot{self.tokens['supervisor']}/{path}",
+            f"https://api.telegram.org/file/bot{self.tokens[role]}/{path}",
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
@@ -514,7 +606,7 @@ class TelegramBridge:
                     raise ValueError("attachment_size")
         return bytes(data)
 
-    async def transcribe(self, client, item):
+    async def transcribe(self, client, item, role):
         if not self.key or not self.runtime.limits()["paid_calls_enabled"]:
             return (
                 "",
@@ -535,7 +627,7 @@ class TelegramBridge:
             ):
                 return "", "Ovozli xabar limiti tugadi. Matn yozing."
             conn.execute("INSERT INTO voice_usage VALUES (?)", (time.time(),))
-        data = await self.download(client, item)
+        data = await self.download(client, item, role)
         if not data.startswith(b"OggS"):
             raise ValueError("audio_format")
         response = await client.post(
@@ -575,7 +667,10 @@ class TelegramBridge:
 
     async def handle(self, client, update):
         msg = json.loads(update["payload"])
-        if update["bot_id"] != self.bot_id or not self.allowed(msg):
+        source_role = next(
+            (role for role in ROLES if self.bot_id(role) == update["bot_id"]), None
+        )
+        if source_role is None or not self.allowed(msg):
             with self.db.connect() as conn:
                 conn.execute(
                     "UPDATE telegram_inbox SET status='ignored',payload='{}' WHERE id=?",
@@ -583,16 +678,10 @@ class TelegramBridge:
                 )
             return
         source_id = msg["message_id"]
-        text = (msg.get("text") or msg.get("caption") or "").strip()[:6000]
-        handoff = None
-        username = self.supervisor_username
-        if msg.get("text") and username:
-            text = re.sub(
-                rf"^(/(?:task|pin|status|vazifa|pause|stop))@{re.escape(username)}(?=\s|$)",
-                r"\1",
-                text,
-                flags=re.IGNORECASE,
-            )
+        display = (msg.get("text") or msg.get("caption") or "").strip()[:6000]
+        addressed, peer, text, urgent = self.address(display)
+        handoff = requested_role(text) if msg.get("text") else None
+        replying_to = self.replied_agent(msg)
         if msg.get("text") and text.casefold() == "/pin":
             await self.pin_reply(client, update, msg)
             return
@@ -611,11 +700,7 @@ class TelegramBridge:
                     (update["id"],),
                 )
             return
-        if (
-            msg.get("text")
-            and classify(text.removeprefix("/urgent ").strip()) != "task"
-        ):
-            handoff = requested_role(text)
+        if msg.get("text") and text and classify(text) != "task":
             public_check = bool(PUBLIC_CHECK.search(key(text)))
             followup = bool(FOLLOWUP.search(key(text)))
             quoted = (msg.get("reply_to_message") or {}).get("message_id")
@@ -651,7 +736,7 @@ class TelegramBridge:
                     response = "Qaysi servisni nazarda tutyapsiz? Vazifada tashqi tekshiruv manzili ko‘rsatilmagan."
             if response:
                 with self.db.connect() as conn:
-                    agent = handoff or "supervisor"
+                    agent = addressed or handoff or replying_to or "supervisor"
                     if task:
                         remember(
                             conn,
@@ -668,10 +753,10 @@ class TelegramBridge:
                 return
         note = ""
         attachment = None
-        hour = datetime.now(ZoneInfo("Asia/Tashkent")).hour
-        silent = self.quiet and (hour >= 23 or hour < 8)
         if "voice" in msg:
-            text, note = await self.transcribe(client, msg["voice"])
+            display, note = await self.transcribe(client, msg["voice"], source_role)
+            addressed, _, text, _ = self.address(display)
+            peer = None
         elif msg.get("photo") or msg.get("document"):
             item = msg["photo"][-1] if msg.get("photo") else msg["document"]
             name = (
@@ -682,7 +767,7 @@ class TelegramBridge:
             kind = "photo" if msg.get("photo") else name.rsplit(".", 1)[-1].lower()
             if kind not in FILES or kind in {"voice", "photo"} and not msg.get("photo"):
                 raise ValueError("attachment_type")
-            data = await self.download(client, item)
+            data = await self.download(client, item, source_role)
             if kind == "zip" and not safe_zip(data):
                 raise ValueError("unsafe_zip")
             attachment = (
@@ -694,30 +779,31 @@ class TelegramBridge:
                 hashlib.sha256(data).hexdigest(),
                 data,
             )
-        urgent = "voice" not in msg and text.startswith("/urgent ")
-        if urgent:
-            text = text.removeprefix("/urgent ").strip()
-        is_start = (
-            not attachment
-            and "voice" not in msg
-            and text.casefold()
-            in {
-                "/start",
-                f"/start@{self.supervisor_username}",
-            }
-        )
-        if is_start:
+        if msg.get("text") and text.casefold() == "/start":
             note = (
-                "Guruh ulandi. Savol yozing, agentga reply qiling yoki /task bilan ish oching. "
-                "Jamoa holati uchun /status yozing. Ikki fikr kerak bo‘lsa, @developer+qa deb boshlang."
+                "Guruh ulandi. Masalan, «DevOps qani?» deb yozing, botni @ bilan belgilang yoki javobiga reply qiling. "
+                "Vazifa uchun /task, jamoa holati uchun /status."
             )
         intent = classify(text, bool(attachment))
         # Voice always enters chat. Only typed task requests create board items.
         explicit_task = "voice" not in msg and intent == "task"
-        pause = "voice" not in msg and text.casefold() in {
+        pause = msg.get("text") and text.casefold() in {
             "/pause",
             "/stop",
         }
+        direct = addressed or handoff or replying_to
+        agent = (
+            addressed
+            or handoff
+            or (replying_to if not explicit_task else None)
+            or "supervisor"
+        )
+        hour = datetime.now(ZoneInfo("Asia/Tashkent")).hour
+        silent = (
+            self.quiet
+            and (hour >= 23 or hour < 8)
+            and not (direct or explicit_task or urgent)
+        )
         with self.db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if not conn.execute(
@@ -740,7 +826,7 @@ class TelegramBridge:
                     f"Telegram fayli: {attachment[1]}",
                     self.project,
                 )
-            display = text + (f"\n[TG fayl: {attachment[1]}]" if attachment else "")
+            display += f"\n[TG fayl: {attachment[1]}]" if attachment else ""
             message_id = self.db.id()
             if display:
                 conn.execute(
@@ -759,39 +845,46 @@ class TelegramBridge:
                 note = "Faol va navbatdagi ishlar pauzaga qo‘yildi."
             if intent == "attachment_only" and not silent:
                 note = "Fayl saqlandi. Bu bilan nima qilay?"
-            if intent == "social" and self.social and (not silent or urgent):
-                response = SOCIAL_REPLIES[text.casefold().rstrip(".! ")]
+            contact = addressed and not peer and not attachment and is_role_call(text)
+            greeting = intent == "social" and (direct or self.social) and not silent
+            enabled = conn.execute(
+                "SELECT enabled FROM agents WHERE id=?", (agent,)
+            ).fetchone()
+            if note:
                 publish(
                     conn,
                     self.db,
-                    self.replied_agent(msg),
+                    agent if addressed else "supervisor",
                     self.chat_id,
                     source_id,
-                    response,
+                    note,
                 )
-            if note:
-                publish(conn, self.db, "supervisor", self.chat_id, source_id, note)
-            eligible = (
-                text and not note and (not silent or urgent) and intent != "social"
-            )
-            if eligible:
-                match = MENTION.match(text)
-                agent = (
-                    match[1].lower()
-                    if match
-                    else handoff
-                    if handoff
-                    else self.replied_agent(msg)
-                    if not explicit_task
-                    else "supervisor"
+            elif contact or greeting:
+                response = (
+                    "Shu yerdaman. Nima gap?"
+                    if contact
+                    else SOCIAL_REPLIES[text.casefold().rstrip(".! ")]
                 )
-                peer = match[2].lower() if match and match[2] else None
-                if peer == agent or "voice" in msg:
-                    peer = None
+                if enabled and enabled["enabled"]:
+                    conn.execute(
+                        "INSERT INTO messages VALUES (?,?,?,?,?)",
+                        (self.db.id(), self.project, agent, response, time.time()),
+                    )
+                    publish(conn, self.db, agent, self.chat_id, source_id, response)
+                else:
+                    publish(
+                        conn,
+                        self.db,
+                        "supervisor",
+                        self.chat_id,
+                        source_id,
+                        "Bu agent pauzada.",
+                    )
+            elif text and not silent and intent != "social":
                 reference, kind = message_id, "message"
                 if explicit_task:
                     task_text = TASK_COMMAND.sub("", text, count=1).strip()
-                    reference, kind = self.db.id(), "task" if match else "team_plan"
+                    reference, kind = self.db.id(), "task" if addressed else "team_plan"
                     now = time.time()
                     conn.execute(
                         "INSERT INTO tasks VALUES (?,?,?,?,?,'new',?,?)",
@@ -810,9 +903,6 @@ class TelegramBridge:
                             "INSERT INTO team_reviews(task_id) VALUES (?)", (reference,)
                         )
                     remember(conn, self.chat_id, self.owner_id, reference, "task")
-                enabled = conn.execute(
-                    "SELECT enabled FROM agents WHERE id=?", (agent,)
-                ).fetchone()
                 if not enabled or not enabled["enabled"]:
                     if explicit_task:
                         conn.execute(
@@ -833,7 +923,12 @@ class TelegramBridge:
                     ).fetchone()
                     conn.execute(
                         "INSERT INTO telegram_routes VALUES (?,?,?,?,NULL)",
-                        (job["id"], self.chat_id, source_id, peer),
+                        (
+                            job["id"],
+                            self.chat_id,
+                            source_id,
+                            None if explicit_task else peer,
+                        ),
                     )
                     if explicit_task:
                         progress = task_progress(conn, reference, "new")

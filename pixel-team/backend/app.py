@@ -31,7 +31,7 @@ from .team import TASK_KINDS_SQL
 from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 load_dotenv(ROOT / ".env", override=False)
 
 

@@ -1,31 +1,31 @@
 :root {
-  --studio-bg: #101a1d;
-  --studio-surface: #19282d;
-  --studio-raised: #223439;
-  --studio-text: #eef6f2;
-  --studio-muted: #a6bdb5;
-  --studio-line: #374e4d;
-  --studio-accent: #c1e9d4;
-  --studio-accent-text: #142f28;
+  --studio-bg: #141620;
+  --studio-surface: #1d202e;
+  --studio-raised: #292d41;
+  --studio-text: #f2f1fb;
+  --studio-muted: #b1b4cc;
+  --studio-line: #3c4159;
+  --studio-accent: #c8b8ff;
+  --studio-accent-text: #221646;
   --studio-good: #b7e4b5;
   --studio-warn: #f3d492;
   --studio-error: #f9b5b2;
   --studio-header: 68px;
-  --studio-shadow: 0 12px 40px #07111550;
+  --studio-shadow: 0 12px 32px #08091243;
 }
 :root[data-theme="light"] {
-  --studio-bg: #edf3f2;
-  --studio-surface: #fcfefd;
-  --studio-raised: #e0edeb;
-  --studio-text: #172f2d;
-  --studio-muted: #44625d;
-  --studio-line: #bfd3ce;
-  --studio-accent: #235e4e;
-  --studio-accent-text: #f4fffa;
+  --studio-bg: #f2f1f8;
+  --studio-surface: #fff;
+  --studio-raised: #e9e5f6;
+  --studio-text: #23243a;
+  --studio-muted: #51566f;
+  --studio-line: #d6d4e5;
+  --studio-accent: #5e3dc4;
+  --studio-accent-text: #fff;
   --studio-good: #22683e;
   --studio-warn: #785318;
   --studio-error: #973e42;
-  --studio-shadow: 0 12px 32px #234a4013;
+  --studio-shadow: 0 12px 32px #34306413;
 }
 .app-shell {
   background: var(--studio-bg);
@@ -122,7 +122,7 @@
 .project-select > svg:last-child {
   right: 9px;
 }
-.app-shell :is(.mobile-chat-toggle, .small-plus, .topbar .icon-button) {
+.app-shell :is(.small-plus, .topbar .icon-button) {
   display: grid;
   place-items: center;
   width: 38px;
@@ -470,12 +470,6 @@
 .app-shell .chat-panel-head {
   border-bottom: 1px solid var(--studio-line);
 }
-.app-shell.chat-focus .chat-panel {
-  box-shadow: none;
-}
-.app-shell.chat-focus .chat-stream {
-  width: min(100%, 960px);
-}
 .app-shell .chat-stream .message > div:nth-child(2) {
   min-width: 0;
 }
@@ -508,11 +502,6 @@
   }
   .studio-metrics button > svg {
     display: none;
-  }
-}
-@media (max-width: 900px) {
-  .app-shell .chat-panel {
-    top: var(--studio-header);
   }
 }
 @media (max-width: 700px) {
@@ -557,14 +546,6 @@
   .app-shell .owner {
     flex: 0 0 32px;
     margin: 0 2px;
-  }
-  .app-shell.chat-focus .rail {
-    display: none;
-  }
-  .app-shell .chat-panel {
-    width: 100%;
-    max-width: none;
-    bottom: var(--studio-dock);
   }
   .app-shell .studio-connection,
   .app-shell .clock {
@@ -658,4 +639,345 @@
 .task-result-entry dd {
   margin: 0;
   text-align: right;
+}
+
+.office-view {
+  background:
+    radial-gradient(
+      ellipse at top right,
+      var(--studio-raised),
+      transparent 55%
+    ),
+    var(--studio-bg);
+}
+.office-view .studio-hero {
+  align-items: center;
+  margin-bottom: clamp(17px, 2vw, 28px);
+}
+.office-view .studio-hero h1 {
+  font-size: clamp(31px, 3.8vw, 57px);
+  letter-spacing: -0.055em;
+}
+.app-shell .studio-hero .primary,
+.app-shell .chat-view .send-button:not(:disabled) {
+  color: var(--studio-accent-text);
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+}
+.app-shell .studio-hero .secondary-button {
+  color: var(--studio-text);
+  background: var(--studio-surface);
+  border-color: var(--studio-line);
+}
+.studio-metrics {
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.studio-metrics button {
+  min-height: 65px;
+}
+.studio-metrics button > svg {
+  color: var(--studio-accent);
+}
+.office-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(275px, 0.45fr);
+  align-items: start;
+  gap: 18px;
+}
+.office-side {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.office-side :is(.tasks-preview, .studio-recent) {
+  margin: 0;
+}
+.office-side .section-heading {
+  gap: 8px;
+  min-height: 25px;
+  margin: 0 0 8px;
+}
+.office-side .section-heading h2 {
+  font-size: 15px;
+}
+.office-side .section-heading .text-button {
+  flex-shrink: 0;
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+.office-side .task-mini-list {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  overflow: visible;
+}
+.app-shell .office-stage {
+  height: clamp(385px, 54vh, 740px);
+}
+.app-shell .office-panel:fullscreen .office-stage {
+  height: auto;
+  flex: 1;
+}
+.office-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  padding: 12px;
+  width: 100%;
+  min-height: 59px;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-line);
+  border-radius: 12px;
+  color: var(--studio-text);
+  font-size: 13px;
+}
+.office-task:hover {
+  background: var(--studio-raised);
+  border-color: var(--studio-accent);
+}
+.office-task strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.office-task small,
+.office-task-state,
+.office-task > svg {
+  color: var(--studio-muted);
+}
+.office-task small {
+  display: block;
+  margin-top: 4px;
+}
+.office-task-state {
+  font-size: 11px;
+  text-align: right;
+}
+.office-task-state.done {
+  color: var(--studio-good);
+}
+.office-task-state:is(.running, .review, .clarification) {
+  color: var(--studio-warn);
+}
+.office-task-state.error {
+  color: var(--studio-error);
+}
+.office-side .empty-task,
+.app-shell .chat-view .agent-details {
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  border-color: var(--studio-line);
+}
+.office-view .team-section {
+  margin-top: 22px;
+}
+.app-shell .chat-view {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  width: auto;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  background: var(--studio-bg);
+  z-index: auto;
+}
+.chat-view .chat-panel-head,
+.chat-view .chat-tabs {
+  padding-inline: max(clamp(14px, 3vw, 40px), calc((100% - 940px) / 2));
+  background: var(--studio-surface);
+}
+.chat-view .chat-panel-head h1 {
+  margin: 0;
+  font:
+    650 clamp(22px, 3vw, 29px) / 1.2 "Space Grotesk",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.04em;
+}
+.chat-view .chat-tabs {
+  border-color: var(--studio-line);
+  gap: 22px;
+}
+.chat-view .chat-tabs button {
+  font-size: 13px;
+  color: var(--studio-muted);
+  padding: 0;
+}
+.app-shell .chat-view .chat-tabs button.active {
+  color: var(--studio-text);
+  background: transparent;
+  border-bottom-color: var(--studio-accent);
+}
+.chat-view .chat-stream {
+  min-height: 0;
+  padding: 12px max(clamp(14px, 3vw, 40px), calc((100% - 940px) / 2));
+  overscroll-behavior: contain;
+}
+.chat-view .message {
+  margin: 0 0 16px;
+  gap: 10px;
+}
+.chat-view .message-avatar {
+  width: 35px;
+  height: 35px;
+  border-radius: 10px;
+}
+.chat-view .message > div:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(760px, 100%);
+  padding: 11px 14px;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-line);
+  border-radius: 4px 14px 14px 14px;
+}
+.chat-view .owner-message {
+  flex-direction: row-reverse;
+}
+.chat-view .owner-message > div:last-child {
+  background: var(--studio-raised);
+  border-radius: 14px 4px 14px 14px;
+}
+.chat-view .message header strong,
+.chat-view .message p,
+.chat-view .message-markdown {
+  color: var(--studio-text);
+}
+.chat-view .message p,
+.chat-view .message-markdown {
+  font-size: 14px;
+}
+.chat-view .message time,
+.chat-view .typing-indicator,
+.chat-view .welcome-message p {
+  color: var(--studio-muted);
+}
+.chat-view .chat-compose {
+  width: min(940px, calc(100% - 28px));
+  margin: 0 auto max(12px, env(safe-area-inset-bottom));
+  border-radius: 14px;
+  box-shadow: var(--studio-shadow);
+}
+.app-shell .chat-view .chat-compose textarea {
+  height: 55px;
+  min-height: 55px;
+  font-size: 16px;
+  color: var(--studio-text);
+  background: transparent;
+}
+.chat-view .chat-compose textarea:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--studio-accent);
+}
+.chat-view .chat-compose textarea::placeholder,
+.chat-view .chat-compose > div > span,
+.chat-view .chat-compose > div > span > span {
+  color: var(--studio-muted);
+}
+.chat-view .chat-roles {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  justify-content: flex-start;
+  border-color: var(--studio-line);
+}
+.app-shell .chat-view .chat-roles button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 8px;
+  background: var(--studio-bg);
+  color: var(--studio-text);
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.app-shell .chat-view .chat-roles button:hover {
+  background: var(--studio-raised);
+}
+.chat-roles button > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.chat-view .send-button {
+  width: 40px;
+  height: 36px;
+}
+.chat-view .send-button:disabled {
+  background: var(--studio-raised);
+  color: var(--studio-muted);
+}
+.chat-view .agent-details {
+  width: min(940px, calc(100% - 28px));
+  margin-inline: auto;
+  max-height: 34%;
+  overflow-y: auto;
+}
+.telegram-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.telegram-roles li {
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+.telegram-roles li.online {
+  color: var(--studio-good);
+}
+@media (max-width: 1000px) {
+  .office-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .office-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .app-shell .rail {
+    padding-bottom: max(3px, env(safe-area-inset-bottom));
+    align-items: stretch;
+  }
+  .app-shell .rail-item {
+    gap: 3px;
+  }
+  .app-shell .rail-item svg {
+    width: 17px;
+    height: 17px;
+  }
+  .app-shell .rail .owner {
+    align-self: center;
+  }
+  .office-view .studio-hero {
+    align-items: flex-start;
+  }
+  .app-shell .office-stage {
+    height: clamp(270px, 65vw, 390px);
+  }
+  .office-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chat-view .chat-panel-head {
+    height: 48px;
+  }
+  .chat-view .chat-compose {
+    margin-bottom: 8px;
+  }
+}
+@media (max-width: 370px) {
+  .app-shell .rail-item span {
+    font-size: 8px;
+  }
 }
