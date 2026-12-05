@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.llm_runtime import clean_response_text
+from backend.llm_runtime import clean_response_text, compact_chat_answer
 from backend.security import hash_password
 
 PASSWORD = "runtime-test-password-93812"
@@ -196,6 +196,18 @@ def test_common_reasoning_wrappers_are_not_saved_as_chat():
         == "Qisqa javob."
     )
     assert clean_response_text("Analysis:\nprivate reasoning") == ""
+
+
+def test_compact_chat_keeps_only_complete_answer_when_provider_cuts_off():
+    assert (
+        compact_chat_answer(
+            "Bitta so‘rov chiqishi kerak. Keyin serverdagi",
+            interrupted=True,
+        )
+        == "Bitta so‘rov chiqishi kerak."
+    )
+    assert compact_chat_answer("**Tugallanmagan. Yana", interrupted=True) == ""
+    assert compact_chat_answer("Bu hozircha yetadi.") == "Bu hozircha yetadi."
 
 
 def test_reasoning_without_final_answer_is_rejected(tmp_path, password_hash):
@@ -416,8 +428,9 @@ def test_deployment_provider_lock_blocks_other_ids_and_endpoints(
         assert request.url.host == "api.smartface.uz"
         assert request.headers["Authorization"] == "Bearer synthetic-smartface"
         body = json.loads(request.content)
-        assert body["max_tokens"] == 384
+        assert body["max_tokens"] == 512
         assert body["thinking"] == {"type": "disabled"}
+        assert body["reasoning_effort"] == "low"
         calls.append(request.url.path)
         return response()
 

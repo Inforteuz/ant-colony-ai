@@ -147,6 +147,7 @@ class OpenAICompatible:
             ] = max_tokens
             if self.compact_claude:
                 body["thinking"] = {"type": "disabled"}
+                body["reasoning_effort"] = "low"
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(90, connect=10),
             transport=self.transport,
