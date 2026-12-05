@@ -1,8 +1,8 @@
 # Pixel Team
 
 Pixel Team is a private AI team studio with a pixel office, project chat,
-and an optional five-bot Telegram bridge. Version 0.4 adds owner-only Telegram
-routing, voice transcription, project memory, and per-agent usage.
+and an optional five-bot Telegram bridge. Version 0.6 adds a per-agent activity
+timeline, a restricted staging runner and formatted Telegram replies.
 
 Use the team review checkbox on a new web task for a bounded proposal review.
 The Supervisor asks for missing requirements, or routes through up to two
@@ -55,7 +55,7 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
   foreign keys and a versioned migration. Restart preserves messages and tasks.
 - Task creation, assignment, pause, retry, cancellation, and explicit owner completion.
 - Owner login, HttpOnly/SameSite cookies, CSRF/origin/Host checks, durable login
-  throttling and sanitized audit events. No command execution or deployment API.
+  throttling and sanitized audit events.
 - DeepSeek remains the default. Add an OpenAI-compatible HTTPS provider in
   Settings, then assign a provider and optional model override per agent.
   Each credential is encrypted separately. The model-catalog test makes
@@ -63,9 +63,11 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
   via the space-separated PIXEL_PROVIDER_ORIGINS setting.
 - Agent answers use rendered GFM Markdown and explicit no-chain-of-thought,
   concise-response rules. Reasoning wrappers are discarded before persistence.
-- Agents receive the configured public URL, environment, server host/IP and a strict
-  text-only capability boundary. They still cannot inspect or operate that server.
-- Responsive layout with a mobile chat drawer and agent details.
+- Agents receive the configured server facts. Runner-related questions can include
+  recent recorded results for the active project. The owner launches registered
+  server actions from the Runner tab.
+- The office has light and dark themes, a full-width chat mode, a mobile navigation
+  bar and an activity view with per-role steps and the recorded model per turn.
 
 ## Telegram and voice
 
@@ -95,11 +97,15 @@ saved as ordinary chat. The audio bytes are not retained by Pixel Team.
 The Studio switch for paid AI calls also disables transcription. Use a key
 authorized for audio, separate from the offline dataset generation.
 
-Text can target a role with an alias such as @qa. Use @developer+qa for one
-proposal followed by one QA reply. /task creates a task proposal, /pause pauses
-the project's work, and /urgent bypasses quiet hours. Telegram file uploads are
-available to the owner in Settings. ZIPs are size/path validated and stored
-without extraction or execution.
+Use `@qa` or reply to a bot to continue with that role. `@developer+qa` asks for
+a Developer proposal and one QA reply. `/task` starts a task review, `/pause`
+pauses the project and `/urgent` bypasses quiet hours. With social replies
+enabled, a greeting or thanks gets a brief local reply and uses zero AI calls.
+
+For pinning, give only the Supervisor bot the Telegram **Pin messages** right.
+The owner replies to a message with `/pin`. Agent formatting is rendered in
+Telegram. The owner can download saved Telegram attachments in Settings. ZIPs
+are validated by path and size before storage.
 
 Chat sends up to four recent excerpts plus the full current request, a short
 style example and optional project notes to the assigned provider. Settings show
@@ -109,12 +115,12 @@ See [dataset](dataset) for the synthetic Uzbek, Russian and mixed examples.
 See [self hosting](docs/SELF_HOSTING.md) for separate partner installations and
 read-only project context on each server.
 
-## Current scope
+## Staging runner
 
-Tasks produce text proposals for owner review. Automated execution, vision,
-PR feedback to Telegram, and GitHub-driven or agent-driven deployment are
-outside this release. CI runs independently on GitHub. No deployment job is
-defined there.
+The owner can prepare, validate, build, publish and roll back a static staging
+page in a separately configured project. Every action is a registered command
+under a dedicated Linux account. Both the preview and the command history are
+available in Studio. See [Runner](docs/RUNNER.md).
 
 ## Develop and verify
 

@@ -86,6 +86,7 @@ export default function Office({
     moved: boolean;
   } | null>(null);
   const sceneTime = useRef(0);
+  const invalidateScene = useRef<() => void>(() => {});
   const walks = useRef(new Map<string, Walk>());
   const scenery = useRef<{ canvas: HTMLCanvasElement; key: string } | null>(
     null,
@@ -99,7 +100,11 @@ export default function Office({
     let frame = 0,
       last = performance.now(),
       time = sceneTime.current;
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(render);
+    };
     const render = (now: number) => {
+      frame = 0;
       const delta = paused ? 0 : Math.min((now - last) / 1000, 0.05);
       time += delta;
       last = now;
@@ -115,8 +120,7 @@ export default function Office({
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, w, h);
       c.imageSmoothingEnabled = false;
-      const scale =
-        Math.max(Math.min(w / WORLD_W, h / WORLD_H), 0.65 * dpr) * zoom;
+      const scale = Math.min(w / WORLD_W, h / WORLD_H) * zoom;
       const mx = Math.max(0, (WORLD_W * scale - w) / 2),
         my = Math.max(0, (WORLD_H * scale - h) / 2);
       camera.current.x = Math.max(
@@ -179,7 +183,8 @@ export default function Office({
           if (distance === 0)
             point.facing = a.status === "working" ? "up" : "down";
           walks.current.set(a.id, point);
-          const step = old !== distance ? 1 + (Math.floor(time * 7) % 2) : 0;
+          const step =
+            old !== distance ? 1 + (Math.floor(distance / 7) % 2) : 0;
           return { a, ...point, step };
         })
         .sort((a, b) => a.y - b.y);
@@ -211,10 +216,17 @@ export default function Office({
         }
       }
       cat(c, time);
-      frame = requestAnimationFrame(render);
+      if (!paused) schedule();
     };
-    frame = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(frame);
+    invalidateScene.current = schedule;
+    const resize = new ResizeObserver(schedule);
+    resize.observe(canvas);
+    schedule();
+    return () => {
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      invalidateScene.current = () => {};
+    };
   }, [agents, selected, paused, grid, zoom, tip]);
   return (
     <canvas
@@ -232,6 +244,7 @@ export default function Office({
             e.key === "ArrowLeft" ? 60 : e.key === "ArrowRight" ? -60 : 0;
           camera.current.y +=
             e.key === "ArrowUp" ? 60 : e.key === "ArrowDown" ? -60 : 0;
+          invalidateScene.current();
         }
       }}
       onPointerDown={(e) => {
@@ -256,6 +269,7 @@ export default function Office({
             };
             e.currentTarget.style.cursor = "grabbing";
             setTip(null);
+            invalidateScene.current();
             return;
           }
         }

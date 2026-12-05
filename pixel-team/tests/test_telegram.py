@@ -8,6 +8,7 @@ import httpx
 
 from backend.app import create_app
 from backend.telegram import safe_zip
+from backend.telegram_markdown import telegram_html, telegram_text
 
 
 def archive(name):
@@ -21,6 +22,81 @@ def test_zip_metadata_rejects_paths_outside_project():
     assert safe_zip(archive("src/app.py"))
     assert not safe_zip(archive("../../outside"))
     assert not safe_zip(archive("C:/outside"))
+
+
+def test_telegram_markdown_handles_code_and_escapes_untrusted_markup():
+    formatted = telegram_html(
+        "**Tekshiring**: `a < b`\n\n- [Link](https://example.com/a)\n- <script>\n\n```js\nx < 5\n```"
+    )
+    assert "<b>Tekshiring</b>" in formatted
+    assert "<code>a &lt; b</code>" in formatted
+    assert '<a href="https://example.com/a">Link</a>' in formatted
+    assert "&lt;script&gt;" in formatted
+    assert "<pre>x &lt; 5</pre>" in formatted
+    assert len(telegram_text("🙂" * 4096).encode("utf-16-le")) == 7800
+
+
+def test_owner_reply_pins_exact_message_and_continues_bot_thread(tmp_path, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-10030")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+    monkeypatch.setenv("BOT_QA_TOKEN", "10004:synthetic-qa-test-bot-token")
+    monkeypatch.setenv("BOT_SUPERVISOR_TOKEN", "10001:synthetic-supervisor-test-token")
+    sent = []
+
+    def upstream(request):
+        sent.append((request.url.path, json.loads(request.content)))
+        if request.url.path.endswith("/pinChatMessage"):
+            return httpx.Response(200, json={"ok": True, "result": True})
+        if request.url.path.endswith("/sendMessage"):
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 80}})
+        raise AssertionError(request.url.path)
+
+    app = create_app(tmp_path, telegram_transport=httpx.MockTransport(upstream))
+    db, bridge = app.state.db, app.state.telegram
+    db.save_setting("provider", {"encrypted_key": "synthetic"})
+    chat = {"id": -10030, "type": "supergroup"}
+    target = {"chat": chat, "message_id": 47, "from": {"id": 10004, "is_bot": True}}
+    base = {"date": int(time.time()), "chat": chat, "from": {"id": 123}}
+    updates = [
+        {**base, "message_id": 48, "text": "/pin", "reply_to_message": target},
+        {
+            **base,
+            "message_id": 49,
+            "text": "Yana qaysi test kerak?",
+            "reply_to_message": target,
+        },
+        {
+            **base,
+            "message_id": 50,
+            "text": "/pin",
+            "reply_to_message": target,
+            "from": {"id": 999},
+        },
+    ]
+    bridge.accept_updates(
+        [{"update_id": index, "message": msg} for index, msg in enumerate(updates, 1)]
+    )
+
+    async def process():
+        async with httpx.AsyncClient(transport=bridge.transport) as client:
+            while job := bridge.pending("telegram_inbox", "queued", "processing"):
+                await bridge.handle(client, job)
+            await bridge.deliver(
+                client, bridge.pending("telegram_outbox", "queued", "sending")
+            )
+
+    asyncio.run(process())
+    assert sent[0][0].endswith("/pinChatMessage")
+    assert sent[0][1] == {
+        "chat_id": -10030,
+        "message_id": 47,
+        "disable_notification": True,
+    }
+    assert sent[1][1]["text"] == "Mahkamladim."
+    state = db.snapshot("default")
+    assert [job["agent_id"] for job in state["jobs"]] == ["qa"]
+    assert state["tasks"] == []
 
 
 def test_telegram_duplicate_disallowed_and_voice_handoff(tmp_path, monkeypatch):

@@ -12,8 +12,12 @@ review for accuracy and regional voice. Fifty scenarios are tagged for
 evaluation, and the others are draft training candidates. This is a public
 dataset, so the evaluation split is not suitable as a blind benchmark.
 
-The runtime only ships a short curated role example per agent. The generated
-replies remain available for offline evaluation and review.
+The runtime selects one short example by role and turn type from
+[`backend/skills/style_examples.jsonl`](../backend/skills/style_examples.jsonl).
+The examples are ten editorially written Uzbek dialogue drafts with light
+Andijon phrasing. They use the training-candidate split and still need native
+speaker review. The generated responses and the existing evaluation set
+remain available for offline review.
 
 Run structural checks without credentials:
 

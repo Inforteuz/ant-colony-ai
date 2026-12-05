@@ -64,6 +64,7 @@ export type Studio = {
     };
     github: boolean;
     executor: boolean;
+    runner: boolean;
   };
   usage: {
     calls: number;
@@ -95,9 +96,12 @@ export type Studio = {
   jobs: {
     id: string;
     agent_id: string;
+    source_kind: string;
     status: string;
     error_code: string | null;
     created_at: number;
+    updated_at: number;
+    recorded_model: string | null;
   }[];
   job_steps: { job_id: string; step: string; created_at: number }[];
   version: string;

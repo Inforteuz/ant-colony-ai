@@ -10,19 +10,22 @@ import re
 import stat
 import time
 import zipfile
+from datetime import datetime
 from pathlib import PurePosixPath
 from zoneinfo import ZoneInfo
-from datetime import datetime
 
 import httpx
+
 from .team import TEAM_STAGES
+from .telegram_markdown import telegram_html, telegram_text
 
 ROLES = ("supervisor", "developer", "qa", "devops", "security")
 MENTION = re.compile(
-    r"^@(" + "|".join(ROLES) + r")(?:\+(" + "|".join(ROLES) + r"))?\b", re.I
+    r"^@(" + "|".join(ROLES) + r")(?:\+(" + "|".join(ROLES) + r"))?\b", re.IGNORECASE
 )
 TASK_COMMAND = re.compile(
-    r"^(?:@(?:supervisor|developer|qa|devops|security)\s+)?/task[ \t]+(?=\S)", re.I
+    r"^(?:@(?:supervisor|developer|qa|devops|security)\s+)?/task[ \t]+(?=\S)",
+    re.IGNORECASE,
 )
 BOTS = re.compile(r"\d{5,}:[A-Za-z0-9_-]{20,}")
 FILES = {
@@ -36,6 +39,14 @@ FILES = {
 MAX_FILE = 5 * 1024 * 1024
 MAX_STORED = 100 * 1024 * 1024
 AUDIO_MODEL = "gemini-3.5-transcribe"
+SOCIAL_REPLIES = {
+    "salom": "Salom, eshitaman.",
+    "assalomu alaykum": "Va alaykum assalom.",
+    "hi": "Hi!",
+    "rahmat": "Arzimaydi.",
+    "привет": "Привет!",
+    "спасибо": "Пожалуйста.",
+}
 
 
 def safe_zip(content):
@@ -69,9 +80,7 @@ def classify(text, attached=False):
     """High-confidence signals only. Unclear work is always a text turn."""
     if not text:
         return "attachment_only" if attached else "irrelevant"
-    if re.fullmatch(
-        r"(salom|assalomu alaykum|привет|спасибо|rahmat|hi)[.! ]*", text, re.I
-    ):
+    if text.casefold().rstrip(".! ") in SOCIAL_REPLIES:
         return "social"
     if TASK_COMMAND.match(text):
         return "task"
@@ -293,21 +302,30 @@ class TelegramBridge:
                     await asyncio.sleep(0.4)
 
     async def deliver(self, client, row):
+        plain = telegram_text(row["text"])
+        payload = {
+            "chat_id": row["chat_id"],
+            "text": telegram_html(plain),
+            "parse_mode": "HTML",
+            "reply_parameters": {
+                "message_id": row["reply_to"],
+                "allow_sending_without_reply": True,
+            },
+            "link_preview_options": {"is_disabled": True},
+        }
         try:
-            msg = await self.bot(
-                client,
-                row["agent_id"],
-                "sendMessage",
-                {
-                    "chat_id": row["chat_id"],
-                    "text": row["text"][:3900],
-                    "reply_parameters": {
-                        "message_id": row["reply_to"],
-                        "allow_sending_without_reply": True,
-                    },
-                    "link_preview_options": {"is_disabled": True},
-                },
-            )
+            try:
+                msg = await self.bot(client, row["agent_id"], "sendMessage", payload)
+            except httpx.HTTPStatusError as error:
+                if (
+                    error.response.status_code != 400
+                    or "parse entities" not in error.response.text.lower()
+                ):
+                    raise
+                # A rejected parse has no message to duplicate.
+                payload.pop("parse_mode")
+                payload["text"] = plain
+                msg = await self.bot(client, row["agent_id"], "sendMessage", payload)
             status, message_id = "sent", msg["message_id"]
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             # Retrying a timed-out send can duplicate a delivered message.
@@ -317,6 +335,70 @@ class TelegramBridge:
                 "UPDATE telegram_outbox SET status=?,telegram_message_id=? WHERE id=?",
                 (status, message_id, row["id"]),
             )
+
+    async def pin_reply(self, client, update, msg):
+        target = msg.get("reply_to_message") or {}
+        message_id = target.get("message_id")
+        pinned = False
+        if (
+            target.get("chat", {}).get("id") != self.chat_id
+            or type(message_id) is not int
+            or message_id <= 0
+        ):
+            note = "Mahkamlamoqchi bo‘lgan xabarga reply qilib /pin yozing."
+        else:
+            try:
+                await self.bot(
+                    client,
+                    "supervisor",
+                    "pinChatMessage",
+                    {
+                        "chat_id": self.chat_id,
+                        "message_id": message_id,
+                        "disable_notification": True,
+                    },
+                )
+                pinned, note = True, "Mahkamladim."
+            except httpx.HTTPStatusError as error:
+                detail = error.response.text.lower()
+                denied = (
+                    error.response.status_code == 403
+                    or "rights" in detail
+                    or "admin" in detail
+                )
+                note = (
+                    "Supervisor’ga Telegram’da «Pin messages» ruxsatini bering."
+                    if denied
+                    else "Telegram shu xabarni mahkamlashni qabul qilmadi."
+                )
+            except (httpx.HTTPError, ValueError, TypeError, KeyError):
+                note = "Telegram’dan tasdiq kelmadi. Xabar mahkamlanganini tekshiring."
+        with self.db.connect() as conn:
+            publish(conn, self.db, "supervisor", self.chat_id, msg["message_id"], note)
+            if pinned:
+                self.db.event(
+                    conn,
+                    "telegram_pinned",
+                    "Telegram xabari mahkamlandi.",
+                    self.project,
+                )
+            conn.execute(
+                "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
+                (update["id"],),
+            )
+
+    def replied_agent(self, msg):
+        author = (msg.get("reply_to_message") or {}).get("from") or {}
+        if not author.get("is_bot"):
+            return "supervisor"
+        return next(
+            (
+                role
+                for role, token in self.tokens.items()
+                if token.partition(":")[0] == str(author.get("id"))
+            ),
+            "supervisor",
+        )
 
     async def download(self, client, item):
         if item.get("file_size", 0) > MAX_FILE:
@@ -411,6 +493,17 @@ class TelegramBridge:
             return
         source_id = msg["message_id"]
         text = (msg.get("text") or msg.get("caption") or "").strip()[:6000]
+        username = self.supervisor_username
+        if msg.get("text") and username:
+            text = re.sub(
+                rf"^(/(?:task|pin|pause|stop))@{re.escape(username)}(?=\s|$)",
+                r"\1",
+                text,
+                flags=re.IGNORECASE,
+            )
+        if msg.get("text") and text.casefold() == "/pin":
+            await self.pin_reply(client, update, msg)
+            return
         note = ""
         attachment = None
         hour = datetime.now(ZoneInfo("Asia/Tashkent")).hour
@@ -452,7 +545,10 @@ class TelegramBridge:
             }
         )
         if is_start:
-            note = "Guruh Pixel Team’ga ulandi. Savol yozing yoki /task bilan vazifa oching."
+            note = (
+                "Guruh ulandi. Savol yozing, agentga reply qiling yoki /task bilan ish oching. "
+                "Ikki fikr kerak bo‘lsa, @developer+qa deb boshlang."
+            )
         intent = classify(text, bool(attachment))
         # Voice always enters chat. Only typed task requests create board items.
         explicit_task = "voice" not in msg and intent == "task"
@@ -501,17 +597,30 @@ class TelegramBridge:
                 note = "Faol va navbatdagi ishlar pauzaga qo‘yildi."
             if intent == "attachment_only" and not silent:
                 note = "Fayl saqlandi. Bu bilan nima qilay?"
+            if intent == "social" and self.social and (not silent or urgent):
+                response = SOCIAL_REPLIES[text.casefold().rstrip(".! ")]
+                publish(
+                    conn,
+                    self.db,
+                    self.replied_agent(msg),
+                    self.chat_id,
+                    source_id,
+                    response,
+                )
             if note:
                 publish(conn, self.db, "supervisor", self.chat_id, source_id, note)
             eligible = (
-                text
-                and not note
-                and (not silent or urgent)
-                and (intent != "social" or self.social)
+                text and not note and (not silent or urgent) and intent != "social"
             )
             if eligible:
                 match = MENTION.match(text)
-                agent = match[1].lower() if match else "supervisor"
+                agent = (
+                    match[1].lower()
+                    if match
+                    else self.replied_agent(msg)
+                    if not explicit_task
+                    else "supervisor"
+                )
                 peer = match[2].lower() if match and match[2] else None
                 if peer == agent or "voice" in msg:
                     peer = None

@@ -2,17 +2,17 @@
 
 import os
 import re
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from cryptography.fernet import Fernet
-from cryptography.fernet import InvalidToken
-from dotenv import load_dotenv
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -21,11 +21,13 @@ from .db import Database
 from .llm_runtime import TextRuntime
 from .project_source import project_brief
 from .providers import PROVIDER_ID, validate_endpoint
+from .runner import RunInput, RunnerClient
 from .security import AuthStore, OwnerAccessMiddleware, SecuritySettings, auth_router
-from .telegram import TelegramBridge
 from .team import TASK_KINDS_SQL
+from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
+VERSION = "0.6.0"
 load_dotenv(ROOT / ".env", override=False)
 
 
@@ -77,10 +79,15 @@ class LimitsInput(BaseModel):
 
 
 def create_app(
-    data_dir=None, password_hash=None, llm_transport=None, telegram_transport=None
+    data_dir=None,
+    password_hash=None,
+    llm_transport=None,
+    telegram_transport=None,
+    runner_transport=None,
 ):
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
     db = Database(data / "team.sqlite3")
+    runner = RunnerClient(os.getenv("PIXEL_RUNNER_SOCKET", ""), runner_transport)
     auth = AuthStore(data / "auth.sqlite3")
     settings = SecuritySettings(
         password_hash=password_hash
@@ -100,7 +107,7 @@ def create_app(
             await telegram.stop()
             await runtime.stop()
 
-    app = FastAPI(title="Pixel Team", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Pixel Team", version=VERSION, lifespan=lifespan)
     app.state.db = db
     app.include_router(auth_router(settings, auth, ROOT / "web/dist"))
     app.add_middleware(OwnerAccessMiddleware, settings=settings, store=auth)
@@ -131,6 +138,7 @@ def create_app(
         db,
         provider_cipher,
         llm_transport,
+        runner=runner,
         deployment={
             "environment": os.getenv("APP_ENV", "development"),
             "public_url": settings.public_url,
@@ -161,7 +169,7 @@ def create_app(
                 and not runtime.worker.done()
                 and all(not task.done() for task in telegram.tasks)
             )
-        except Exception:
+        except (sqlite3.Error, OSError):
             healthy = False
         return JSONResponse(
             {"status": "ready" if healthy else "not_ready"}, 200 if healthy else 503
@@ -185,6 +193,7 @@ def create_app(
                 "telegram_status": telegram.state(),
                 "github": False,
                 "executor": runtime.enabled(),
+                "runner": runner.configured,
             },
             "usage": runtime.usage(),
             "providers": runtime.providers.public(),
@@ -194,7 +203,7 @@ def create_app(
             ),
             "limits": runtime.limits(),
             "runtime": runtime.deployment_info(),
-            "version": "0.5.0",
+            "version": VERSION,
         }
 
     @app.post("/api/projects", status_code=201)
@@ -211,6 +220,31 @@ def create_app(
                 conn, "project_created", f"“{name}” loyihasi yaratildi.", project_id
             )
         return {"id": project_id, "name": name}
+
+    @app.get("/api/projects/{project_id}/runner")
+    async def runner_status(project_id: str):
+        project_exists(project_id)
+        return (await runner.request("GET", project_id)).json()
+
+    @app.post("/api/projects/{project_id}/runner/runs", status_code=202)
+    async def runner_submit(project_id: str, payload: RunInput):
+        project_exists(project_id)
+        result = await runner.request("POST", project_id, "/runs", payload)
+        return result.json()
+
+    @app.get("/api/projects/{project_id}/runner/preview")
+    async def runner_preview(project_id: str):
+        project_exists(project_id)
+        result = await runner.request("GET", project_id, "/preview")
+        return HTMLResponse(
+            result.content,
+            headers={
+                "Content-Security-Policy": (
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+                    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                ),
+            },
+        )
 
     @app.put("/api/projects/{project_id}/memory")
     def save_memory(project_id: str, payload: ProjectMemory):
@@ -263,7 +297,9 @@ def create_app(
         text = payload.text.strip()
         if not text:
             raise HTTPException(422, "Xabar bo‘sh bo‘lishi mumkin emas")
-        mention = re.match(r"^@(supervisor|developer|qa|devops|security)\b", text, re.I)
+        mention = re.match(
+            r"^@(supervisor|developer|qa|devops|security)\b", text, re.IGNORECASE
+        )
         agent_id = mention.group(1).lower() if mention else "supervisor"
         message_id = db.id()
         with db.connect() as conn:

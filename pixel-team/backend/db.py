@@ -165,6 +165,13 @@ class Database:
                 PRAGMA user_version=6;
                 COMMIT;
                 """)
+            if version < 7:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE INDEX usage_job ON llm_usage(job_id);
+                PRAGMA user_version=7;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager
@@ -261,8 +268,9 @@ class Database:
                 "jobs": [
                     dict(r)
                     for r in db.execute(
-                        "SELECT id,agent_id,source_kind,reference_id,status,error_code,created_at,updated_at "
-                        "FROM jobs WHERE project_id=? ORDER BY created_at DESC LIMIT 100",
+                        "SELECT j.id,j.agent_id,j.source_kind,j.reference_id,j.status,j.error_code,j.created_at,j.updated_at,"
+                        "(SELECT u.model FROM llm_usage u WHERE u.job_id=j.id ORDER BY u.rowid DESC LIMIT 1) AS recorded_model "
+                        "FROM jobs j WHERE j.project_id=? ORDER BY j.created_at DESC LIMIT 100",
                         (project_id,),
                     )
                 ],

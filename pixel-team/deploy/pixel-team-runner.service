@@ -1,0 +1,43 @@
+[Unit]
+Description=Pixel Team restricted staging runner
+After=local-fs.target
+
+[Service]
+Type=simple
+User=pixel-deploy
+Group=pixel-deploy
+WorkingDirectory=/opt/pixel-team/current
+Environment=PIXEL_RUNNER_CONFIG=/etc/pixel-team-runner.json
+Environment=PIXEL_RUNNER_STATE=/srv/pixel-team-runner
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+RuntimeDirectory=pixel-team-runner
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=/opt/pixel-team/venv/bin/python -m uvicorn backend.runner_service:production_runner --factory --uds /run/pixel-team-runner/runner.sock --workers 1 --no-access-log
+Restart=on-failure
+TimeoutStopSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/srv/pixel-team-runner
+InaccessiblePaths=/etc/pixel-team.env /etc/ssh /srv/pixel-team/data /www -/var/lib/mysql -/var/lib/postgresql
+MemoryMax=192M
+CPUQuota=50%
+TasksMax=24
+LimitFSIZE=10485760
+
+[Install]
+WantedBy=multi-user.target

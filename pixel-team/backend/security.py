@@ -103,7 +103,7 @@ class SecuritySettings:
             )
         if self.public_url:
             # Validate ports at startup and normalize the canonical origin.
-            parsed.port
+            _ = parsed.port
             object.__setattr__(self, "public_url", self.public_url.rstrip("/"))
         if self.production and (parsed.scheme != "https" or not self.password_hash):
             raise ValueError(
@@ -258,12 +258,15 @@ class OwnerAccessMiddleware:
                 headers["Permissions-Policy"] = (
                     "camera=(), microphone=(), geolocation=()"
                 )
-                headers["Content-Security-Policy"] = (
-                    "default-src 'self'; script-src 'self'; "
-                    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
-                    "connect-src 'self'; frame-ancestors 'none'; object-src 'none'; "
-                    "base-uri 'self'; form-action 'self'"
+                headers.setdefault(
+                    "Content-Security-Policy",
+                    (
+                        "default-src 'self'; script-src 'self'; "
+                        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+                        "connect-src 'self'; frame-ancestors 'none'; object-src 'none'; "
+                        "base-uri 'self'; form-action 'self'"
+                    ),
                 )
                 if self.settings.secure_cookie:
                     headers["Strict-Transport-Security"] = "max-age=31536000"

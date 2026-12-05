@@ -3,14 +3,15 @@ import type { ReactNode, FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  Activity,
   Armchair,
   ArrowUp,
   Check,
   ChevronRight,
   ChevronsUpDown,
   CircleHelp,
+  Clock,
   Code2,
-  Coffee,
   Expand,
   Eye,
   EyeOff,
@@ -36,16 +37,17 @@ import {
   X,
 } from "lucide-react";
 import Office, { Avatar } from "./Office";
+import ActivityPanel, {
+  jobStatus,
+  stepLabels,
+  timestamp as now,
+} from "./ActivityPanel";
+import RunnerPanel from "./RunnerPanel";
 import { api, setCsrf } from "./api";
 import type { Agent, Provider, Studio, Task } from "./types";
 import "./style.css";
 import "./light.css";
-const now = (value: number) =>
-  new Date(value * 1000).toLocaleTimeString("uz-UZ", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Tashkent",
-  });
+import "./studio.css";
 const icons: Record<string, typeof Code2> = {
   supervisor: Sparkles,
   developer: Code2,
@@ -69,25 +71,7 @@ const taskStatus: Record<string, string> = {
   error: "Xatolik",
   cancelled: "Bekor qilingan",
 };
-const jobStatus: Record<string, string> = {
-  queued: "Navbatda",
-  running: "Ishlayapti",
-  done: "Javob tayyor",
-  paused: "Pauzada",
-  failed: "Xatolik",
-  cancelled: "Bekor qilingan",
-};
-const stepLabels: Record<string, string> = {
-  queued: "Navbatga olindi",
-  context: "Loyiha konteksti tayyorlanyapti",
-  request: "So‘rov provayderga yuborildi",
-  response: "Javob olindi",
-  saved: "Javob chatga saqlandi",
-  failed: "So‘rov yakunlanmadi",
-  clarification: "Egadan aniqlik so‘raldi",
-  handoff: "Keyingi agentga topshirildi",
-};
-type View = "office" | "team" | "tasks" | "settings";
+type View = "office" | "team" | "tasks" | "activity" | "runner" | "settings";
 function PixelMark() {
   return (
     <svg
@@ -194,7 +178,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
     <div className="login-page">
       <div className="login-scene">
         <div className="login-wordmark">
-          <PixelMark /> pixel team<span>YOUR LITTLE BIG TEAM</span>
+          <PixelMark /> Pixel Team
         </div>
         <Office
           agents={[]}
@@ -205,26 +189,13 @@ function Login({ onLogin }: { onLogin: () => void }) {
           zoom={1}
         />
         <div className="login-scene-caption">
-          <span>01 / TEAM HEADQUARTERS</span>
-          <h1>
-            Katta g‘oyalar.
-            <br />
-            Kichik piksel olam.
-          </h1>
-          <p>
-            O‘z AI jamoangiz bilan bir joyda o‘ylang, yarating va ishni oxiriga
-            yetkazing.
-          </p>
+          <h1>Jamoa studiyasi</h1>
         </div>
       </div>
       <main className="login-form-area">
         <div className="login-form">
-          <span className="eyebrow">SHAXSIY ISH MAYDONI</span>
-          <h2>Ofisga xush kelibsiz.</h2>
-          <p>
-            Jamoangiz sizni kutmoqda. Davom etish uchun administrator parolini
-            kiriting.
-          </p>
+          <h2>Ofisga kirish</h2>
+          <p>Administrator parolini kiriting.</p>
           <form onSubmit={login}>
             <label htmlFor="password">Parol</label>
             <div className="password-field">
@@ -308,10 +279,20 @@ export default function App() {
     [draft, setDraft] = useState(""),
     [sending, setSending] = useState(false);
   const [taskFilter, setTaskFilter] = useState("all"),
-    [chatOpen, setChatOpen] = useState(() => window.innerWidth > 900);
+    [chatOpen, setChatOpen] = useState(false);
   const officeRef = useRef<HTMLDivElement>(null);
   const chatStream = useRef<HTMLDivElement>(null);
   const followChat = useRef(true);
+  const projectRef = useRef(project);
+  const changeProject = (id: string) => {
+    if (id === projectRef.current) return;
+    projectRef.current = id;
+    setSelected(null);
+    setDraft("");
+    setError("");
+    setData(null);
+    setProject(id);
+  };
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("pixel-theme", theme);
@@ -343,10 +324,11 @@ export default function App() {
       const s = await api<Studio>(
         `/api/studio?project_id=${encodeURIComponent(project)}`,
       );
+      if (projectRef.current !== project) return;
       setData(s);
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      if (projectRef.current === project) setError((e as Error).message);
     }
   }, [project]);
   useEffect(() => {
@@ -399,6 +381,11 @@ export default function App() {
     );
   const chosen = data?.agents.find((a) => a.id === selected),
     activeTasks = data?.tasks.filter((t) => t.status !== "cancelled") || [];
+  const openChat = () => {
+    setChatOpen(true);
+    setChatFocus(true);
+    setChatTab("chat");
+  };
   const select = (id: string) => {
     setSelected(id === selected ? null : id);
     if (id !== selected) setChatOpen(true);
@@ -466,7 +453,10 @@ export default function App() {
       <aside className="rail">
         <button
           className="brand-button"
-          onClick={() => setView("office")}
+          onClick={() => {
+            setView("office");
+            setChatFocus(false);
+          }}
           aria-label="Pixel Team bosh sahifa"
         >
           <PixelMark />
@@ -477,27 +467,44 @@ export default function App() {
             ["office", Armchair, "Ofis"],
             ["team", Users, "Jamoa"],
             ["tasks", ListTodo, "Vazifalar"],
+            ["activity", Activity, "Faollik"],
+            ["runner", Terminal, "Runner"],
           ] as const
         ).map(([id, Icon, label]) => (
           <button
             key={id}
             className={`rail-item ${view === id ? "selected" : ""}`}
-            onClick={() => setView(id)}
+            onClick={() => {
+              setView(id);
+              setChatFocus(false);
+            }}
             title={label}
             aria-label={label}
+            aria-current={view === id ? "page" : undefined}
           >
             <Icon size={21} />
             <span>{label}</span>
-            {id === "tasks" && activeTasks.length > 0 && (
-              <b className="rail-count">{activeTasks.length}</b>
-            )}
+            {id === "tasks" &&
+              activeTasks.some((task) => task.status === "clarification") && (
+                <b className="rail-count">
+                  {
+                    activeTasks.filter(
+                      (task) => task.status === "clarification",
+                    ).length
+                  }
+                </b>
+              )}
           </button>
         ))}
         <div className="rail-bottom">
           <button
             className={`rail-item ${view === "settings" ? "selected" : ""}`}
-            onClick={() => setView("settings")}
+            onClick={() => {
+              setView("settings");
+              setChatFocus(false);
+            }}
             aria-label="Sozlamalar"
+            aria-current={view === "settings" ? "page" : undefined}
           >
             <Settings2 size={21} />
             <span>Sozlama</span>
@@ -522,17 +529,13 @@ export default function App() {
       <div className="workspace">
         <header className="topbar">
           <div className="workspace-name">
-            <span className="app-name">pixel team</span>
-            <span className="slash">/</span>
+            <span className="app-name">Pixel Team</span>
             <div className="project-select">
-              <Folder size={15} />
+              <Folder size={16} aria-hidden="true" />
               <select
                 aria-label="Loyiha"
                 value={project}
-                onChange={(e) => {
-                  setProject(e.target.value);
-                  setSelected(null);
-                }}
+                onChange={(e) => changeProject(e.target.value)}
               >
                 {data?.projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -540,7 +543,7 @@ export default function App() {
                   </option>
                 )) || <option value="default">Mening jamoam</option>}
               </select>
-              <ChevronsUpDown size={13} />
+              <ChevronsUpDown size={15} aria-hidden="true" />
             </div>
             <button
               className="small-plus"
@@ -552,13 +555,18 @@ export default function App() {
           </div>
           <div className="topbar-right">
             {themeToggle}
-            <span className="local-badge">
-              <span />
-              {window.location.hostname === "127.0.0.1" ||
-              window.location.hostname === "localhost"
-                ? "LOCAL"
-                : "PRIVATE"}
-            </span>
+            {data && (
+              <span
+                className={`studio-connection ${data.integrations.telegram ? "online" : ""}`}
+                title={
+                  data.integrations.telegram
+                    ? "Telegram ulangan"
+                    : "Telegram ulanmagan"
+                }
+              >
+                <span /> Telegram
+              </span>
+            )}
             <span className="clock">
               {clock.toLocaleTimeString("en-GB", {
                 hour: "2-digit",
@@ -574,6 +582,7 @@ export default function App() {
                 setChatOpen(!chatOpen);
               }}
               aria-label={chatOpen ? "Chatni yopish" : "Chatni ochish"}
+              aria-expanded={chatOpen}
             >
               {chatOpen ? <X size={20} /> : <MessageSquare size={20} />}
             </button>
@@ -586,8 +595,8 @@ export default function App() {
             {error && (
               <button
                 onClick={() => {
-                  setProject("default");
-                  void refresh();
+                  if (project === "default") void refresh();
+                  else changeProject("default");
                 }}
               >
                 Qayta urinish
@@ -599,40 +608,81 @@ export default function App() {
             <main className="main-content">
               {view === "office" && (
                 <>
-                  <section className="page-heading">
+                  <section className="studio-hero">
                     <div>
-                      <h1>
-                        Jamoa ofisi<span>.</span>
-                      </h1>
-                      <p>
+                      <h1>Jamoa ofisi</h1>
+                      <p>{data.projects.find((p) => p.id === project)?.name}</p>
+                    </div>
+                    <div className="studio-hero-actions">
+                      <button className="secondary-button" onClick={openChat}>
+                        <MessageSquare size={16} /> Suhbat
+                      </button>
+                      <button
+                        className="primary"
+                        onClick={() => setModal("task")}
+                      >
+                        <Plus size={17} /> Yangi vazifa
+                      </button>
+                    </div>
+                  </section>
+                  <div className="studio-metrics" aria-label="Jamoa holati">
+                    <button
+                      className="studio-surface"
+                      onClick={() => setView("team")}
+                    >
+                      <Users size={19} />
+                      <span>Faol agentlar</span>
+                      <strong>
+                        {data.agents.filter((agent) => agent.enabled).length}
+                        <small>/{data.agents.length}</small>
+                      </strong>
+                    </button>
+                    <button
+                      className="studio-surface"
+                      onClick={() => setView("activity")}
+                    >
+                      <Activity size={19} />
+                      <span>Ishlayapti</span>
+                      <strong>
                         {
-                          data.agents.filter(
-                            (agent) => agent.status === "working",
-                          ).length
-                        }{" "}
-                        agent ishlayapti ·{" "}
+                          data.jobs.filter((job) => job.status === "running")
+                            .length
+                        }
+                      </strong>
+                    </button>
+                    <button
+                      className="studio-surface"
+                      onClick={() => setView("activity")}
+                    >
+                      <Clock size={19} />
+                      <span>Navbatda</span>
+                      <strong>
                         {
                           data.jobs.filter((job) => job.status === "queued")
                             .length
-                        }{" "}
-                        ish navbatda
-                      </p>
-                    </div>
-                    <button
-                      className="primary"
-                      onClick={() => setModal("task")}
-                    >
-                      <Plus size={17} />
-                      Yangi vazifa
+                        }
+                      </strong>
                     </button>
-                  </section>
+                    <button
+                      className="studio-surface"
+                      onClick={() => setView("tasks")}
+                    >
+                      <ListTodo size={19} />
+                      <span>Ko‘rib chiqish</span>
+                      <strong>
+                        {
+                          activeTasks.filter((task) =>
+                            ["review", "clarification"].includes(task.status),
+                          ).length
+                        }
+                      </strong>
+                    </button>
+                  </div>
                   <section className="office-panel" ref={officeRef}>
                     <header className="panel-toolbar">
                       <div className="office-title">
-                        <span className="room-pixel">▧</span>
-                        <strong>Jamoa ofisi</strong>
-                        <span className="divider-v" />
-                        <span className="secondary">5 agent</span>
+                        <Armchair size={17} />
+                        <strong>Piksel ofis</strong>
                       </div>
                       <div className="toolbar-actions">
                         <IconButton
@@ -689,9 +739,6 @@ export default function App() {
                       </div>
                     </header>
                     <div className="office-stage">
-                      <div className="scene-corner">
-                        <span className="scene-dot" /> TEAM HQ <span>/</span> 01
-                      </div>
                       <Office
                         agents={data.agents}
                         selected={selected}
@@ -700,13 +747,6 @@ export default function App() {
                         grid={grid}
                         zoom={zoom}
                       />
-                      <div className="scene-foot">
-                        <span>
-                          <Coffee size={12} /> Ofisni surib ko‘ring. Zoom bilan
-                          yaqinlashtiring.
-                        </span>
-                        <span>AGENTNI TANLASH UCHUN BOSING</span>
-                      </div>
                     </div>
                     <footer className="office-footer">
                       <span>
@@ -717,16 +757,12 @@ export default function App() {
                             ? "Agent javob tayyorlamoqda"
                             : "Jamoa kutmoqda"}
                       </span>
-                      <span>
-                        Har bir piksel ortida bir g‘oya bor<small>✦</small>
-                      </span>
+                      <span>Surish va kattalashtirish mumkin</span>
                     </footer>
                   </section>
                   <section className="team-section">
                     <div className="section-heading">
-                      <h2>
-                        Jamoangiz <span>05</span>
-                      </h2>
+                      <h2>Jamoa</h2>
                       <button
                         className="text-button"
                         onClick={() => setView("team")}
@@ -744,6 +780,18 @@ export default function App() {
                         />
                       ))}
                     </div>
+                  </section>
+                  <section className="studio-recent">
+                    <div className="section-heading">
+                      <h2>So‘nggi agent ishlari</h2>
+                      <button
+                        className="text-button"
+                        onClick={() => setView("activity")}
+                      >
+                        Barcha amallar <ChevronRight size={14} />
+                      </button>
+                    </div>
+                    <ActivityPanel key={project} data={data} compact />
                   </section>
                   <section className="tasks-preview">
                     <div className="section-heading">
@@ -982,10 +1030,36 @@ export default function App() {
                   <div className="inline-note">
                     <CircleHelp size={16} />
                     {data.integrations.executor
-                      ? "Agentlar taklif va kod namunalarini tayyorlaydi. Kodni bajarish, test va deploy avtomatik yoqilmagan."
+                      ? "Agentlar yechim taklif qiladi. Tasdiqlangan server amallari Runner’da ko‘rinadi."
                       : "AI chaqiruvlari to‘xtatilgan yoki provayder ulanmagan. Vazifalar saqlanadi."}
                   </div>
                 </>
+              )}
+              {view === "activity" && (
+                <>
+                  <section className="page-heading">
+                    <div>
+                      <h1>Agent faolligi</h1>
+                      <p>So‘rov, javob va har bir topshirish bosqichi</p>
+                    </div>
+                  </section>
+                  <ActivityPanel key={project} data={data} />
+                </>
+              )}
+              {view === "runner" && (
+                <RunnerPanel
+                  key={project}
+                  project={project}
+                  messages={data.messages}
+                  configured={data.integrations.runner}
+                  onAskDeveloper={() => {
+                    setSelected(null);
+                    setDraft(
+                      "@developer Bitta statik HTML sahifa yozing. Html, head, title, body va h1 ishlating. Javobni html code blokida bering. ",
+                    );
+                    openChat();
+                  }}
+                />
               )}
               {view === "settings" && (
                 <Settings
@@ -1000,25 +1074,24 @@ export default function App() {
               )}
               <footer className="workspace-footer">
                 <span>
-                  <PixelMark /> Aniq maqsad. Yaxshi jamoa.
+                  {data.runtime.public_url.replace(/^https?:\/\//, "")}
                 </span>
                 <span>
                   PIXEL TEAM <span className="version">v{data.version}</span>
                 </span>
               </footer>
             </main>
-            <aside className="chat-panel">
+            <aside className="chat-panel" aria-label="Jamoa chati">
               <header className="chat-panel-head">
                 <div>
                   <MessageSquare size={17} />
                   <h2>Jamoa chati</h2>
-                  <span>5</span>
                 </div>
                 <div className="chat-header-actions">
                   <IconButton
                     label={
                       chatFocus
-                        ? "Ofisga qaytish"
+                        ? "Chatni kichraytirish"
                         : "Chatni to‘liq ekranga ochish"
                     }
                     onClick={() => setChatFocus(!chatFocus)}
@@ -1036,12 +1109,14 @@ export default function App() {
               <div className="chat-tabs">
                 <button
                   className={chatTab === "chat" ? "active" : ""}
+                  aria-pressed={chatTab === "chat"}
                   onClick={() => setChatTab("chat")}
                 >
                   Suhbat
                 </button>
                 <button
                   className={chatTab === "activity" ? "active" : ""}
+                  aria-pressed={chatTab === "activity"}
                   onClick={() => setChatTab("activity")}
                 >
                   Faollik <span>{data.events.length}</span>
@@ -1084,9 +1159,6 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    {data.messages.length > 0 && (
-                      <div className="chat-date">SUHBAT</div>
-                    )}
                     {data.messages.map((m) => {
                       const speaker = data.agents.find(
                         (a) => a.id === m.sender,
@@ -1116,7 +1188,6 @@ export default function App() {
                           <div>
                             <header>
                               <strong>{speaker?.name || "Siz"}</strong>
-                              {speaker && <span className="ai-chip">AI</span>}
                               <time>{now(m.created_at)}</time>
                             </header>
                             <MessageText
@@ -1147,6 +1218,7 @@ export default function App() {
                   </>
                 ) : (
                   <div className="activity-list">
+                    <ActivityPanel key={project} data={data} compact />
                     {data.events.map((event) => (
                       <div className="activity-item" key={event.id}>
                         <div className="activity-line">
@@ -1173,26 +1245,7 @@ export default function App() {
                     await refresh();
                   }}
                 />
-              ) : (
-                <div className="integration-note">
-                  <div className="integration-icon">
-                    <ShieldCheck size={18} />
-                  </div>
-                  <div>
-                    <strong>Sizning shaxsiy jamoangiz</strong>
-                    <p>Chat va vazifalar faqat siz uchun.</p>
-                    {data.runtime?.public_url && (
-                      <p>
-                        {data.runtime.environment.toUpperCase()} ·{" "}
-                        {data.runtime.public_url.replace(/^https?:\/\//, "")}
-                        {data.runtime.server_ip
-                          ? ` · ${data.runtime.server_ip}`
-                          : ""}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
+              ) : null}
               <form className="chat-compose" onSubmit={send}>
                 <div className="chat-roles" aria-label="Agentga murojaat">
                   {data.agents
@@ -1223,7 +1276,11 @@ export default function App() {
                   onChange={(e) => setDraft(e.target.value)}
                   maxLength={6000}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
                       e.preventDefault();
                       void send(e);
                     }
@@ -1279,31 +1336,29 @@ export default function App() {
           onClose={() => setModal(null)}
           onSaved={async (id) => {
             setModal(null);
-            setProject(id);
+            changeProject(id);
             setToast("Yangi loyiha yaratildi.");
           }}
         />
       )}
       {modal === "help" && (
-        <Modal title="Pixel Team haqida" onClose={() => setModal(null)}>
+        <Modal title="Studio va Telegram" onClose={() => setModal(null)}>
           <div className="help-content">
             <div className="help-pixel">
               <PixelMark />
             </div>
-            <h3>O‘z jamoangizning kichik olami.</h3>
             <p>
-              Pixel Agents’dan ilhomlangan, mustaqil yaratilgan shaxsiy AI ofis.
-              Personajni yoki agent kartasini bosing — uning sozlamalari
-              ochiladi.
+              Agent kartasidan model va sozlamalarni ko‘ring. Faollik sahifasida
+              so‘rovlar, javoblar va jamoaviy topshirishlar bor.
             </p>
             <p>
-              Chat, loyihalar va vazifalar saqlanadi. AI provayder matnli
-              javoblar va vazifa takliflarini tayyorlaydi. GitHub va kodni
-              bajarish alohida bosqichda ulanadi.
+              Telegram’da agentga reply qiling yoki nomini boshida yozing.
+              <code> /task </code> jamoaga vazifa ochadi. Xabarni mahkamlash
+              uchun unga reply qilib <code>/pin</code> yozing.
             </p>
             <p>
-              Personajlarning yurishi ofis animatsiyasi; bajarilgan ish degani
-              emas.
+              Runner’da loyiha uchun ruxsat berilgan amallar ishlaydi. Test va
+              staging natijalari buyruqlar tarixida ko‘rinadi.
             </p>
             <button className="primary full" onClick={() => setModal(null)}>
               Tushunarli

@@ -54,10 +54,11 @@ release, retaining the data directory and schema compatibility. Stop the service
 back up SQLite via its backup API and preserve `provider.key` before an upgrade.
 A database alone cannot decrypt stored provider keys without that key file.
 
-## AI operating boundary
+## AI and staging
 
-DeepSeek `deepseek-flash` was verified against the real provider model catalog.
-One API text turn runs at a time, with a 90-second timeout and no automatic paid
+Smartface is configured for the five production roles. The active model for
+each role is visible in Studio and each recorded request. One API text turn
+runs at a time, with a 90-second timeout and no automatic paid
 retry. `@developer`, `@qa`, `@devops`, `@security`, and `@supervisor` address a role.
 Normal text goes to Supervisor. Tasks produce reviewable proposals and go to
 `review`; they do not execute code or become falsely marked completed.
@@ -78,6 +79,17 @@ while the text-only boundary remains unchanged.
 Task retry is an explicit authenticated/CSRF-protected operation; chat retries
 require a new owner message. Budget-paused jobs never trigger endless request loops.
 
-Telegram, filesystem/code executors, GitHub actions and production tool execution
-remain unavailable. The UI's moving characters are ambience; `working` state and
-lit monitors reflect actual in-flight API turns.
+The five Telegram bots share the bounded text queue and send role-specific
+replies through an outbox. Pinning requires the Supervisor's chat permission.
+`pixel-team-runner.service` executes the registered staging project actions
+under `pixel-deploy`. Its history and artifacts live under
+`/srv/pixel-team-runner` and should be backed up separately. See
+[Runner](RUNNER.md) for setup and the staging rollback.
+
+For a release rollback, stop both Pixel Team units, restore the previous
+`current` target and restart the units that belong to that release. The first
+runner release can be rolled back by disabling the runner unit and removing
+its Studio drop-in. Preserve both data directories.
+
+The UI uses recorded request steps for activity. Lit monitors show in-flight
+turns; the pixel office's walks are animated scenery.

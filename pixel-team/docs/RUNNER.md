@@ -1,0 +1,40 @@
+# Project runner
+
+The Runner tab shows administrator-registered actions for the selected Studio project. The owner starts each action. The role, exact command, exit code and output appear in the run history.
+
+## Try the staging workflow
+
+1. Open the project registered for the static demo. Use **Developer’ga yozish** to ask for a small HTML document. Back in Runner, use **Developer javobidan olish** to review the proposed source. An empty editor selects the bundled demo.
+2. Select **Manbani tayyorlash**, **QA tekshiruvi**, then **Build tayyorlash**. Each action must finish before the next action starts.
+3. Select **Staging’ga chiqarish** and open **Staging sahifasi**. The preview is behind the same owner login. The build and publish checks compare the tested source with the artifact being released.
+4. **Oldingi relizni tiklash** restores the previous published artifact after a second distinct release. Its SHA-256 digest appears in the output.
+
+The demo accepts a single static HTML document. The source stays in the runner workspace. The preview uses a sandboxed content policy and accepts inline styles. Live API services on a staging domain require their own runner actions and service configuration.
+
+## Attach a dedicated Linux runner
+
+Run the bundled service on the same host as Studio. The example assumes the production paths in [Operations](OPERATIONS.md). Create a locked service account and its private state directory.
+
+```sh
+useradd --system --user-group --home-dir /srv/pixel-team-runner \
+  --shell /usr/sbin/nologin pixel-deploy
+install -d -m 0700 -o pixel-deploy -g pixel-deploy /srv/pixel-team-runner
+```
+
+Generate the manifest for an existing Studio project ID. Keep the manifest writable by root and readable by the runner group.
+
+```sh
+python3 deploy/demo_runner_config.py "$PIXEL_STUDIO_PROJECT_ID" > /tmp/pixel-runner-demo.json
+install -m 0640 -o root -g pixel-deploy /tmp/pixel-runner-demo.json /etc/pixel-team-runner.json
+install -m 0644 deploy/pixel-team-runner.service /etc/systemd/system/pixel-team-runner.service
+install -d -m 0755 /etc/systemd/system/pixel-team.service.d
+install -m 0644 deploy/pixel-team-runner-access.conf \
+  /etc/systemd/system/pixel-team.service.d/50-runner.conf
+systemctl daemon-reload
+systemctl enable --now pixel-team-runner.service
+systemctl restart pixel-team.service
+```
+
+Each action declares an absolute executable and fixed arguments. A registered source action may read reviewed text from stdin. Requests accept the action ID, an idempotency ID and optional source text. Keep executables and their configuration under administrator control. Use a separate service account and workspace per installation for independent partners.
+
+The service runs with a read-only system filesystem, a private network namespace and bounded resources. Its writable data lives under `/srv/pixel-team-runner`. Studio reaches it through a filesystem-protected Unix socket. One command runs at a time with a 45-second deadline. Interrupted runs stay in history with their status.

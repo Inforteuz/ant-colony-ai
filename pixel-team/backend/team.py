@@ -1,6 +1,7 @@
 """Bounded team review. Only an owner-created task starts this workflow."""
 
 import json
+import re
 from pathlib import Path
 
 ROUTES = {
@@ -45,14 +46,17 @@ def team_instruction(stage):
     )
     return (
         f"{duties[stage]} Return one JSON object only. Choose action: {actions}. "
-        f"Set reply to at most 3 short sentences, usually under 65 words, in the owner's language. "
+        f"Set reply to 1–2 short sentences in the owner's language. "
         f"If you ask the owner to decide, choose clarify. {routing} JSON example: {example}"
     )
 
 
 def team_result(stage, text):
-    if text.startswith("```json\n") and text.endswith("\n```"):
-        text = text[8:-4]
+    fence = re.fullmatch(
+        r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", text, re.IGNORECASE | re.DOTALL
+    )
+    if fence:
+        text = fence[1]
     result = json.loads(text)
     if not isinstance(result, dict) or set(result) - {"action", "reply", "route"}:
         raise ValueError("team_result")
