@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -135,6 +135,7 @@ function Modal({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
@@ -143,6 +144,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className="modal"
       onCancel={onClose}
       onClick={(e) => {
@@ -150,7 +152,7 @@ function Modal({
       }}
     >
       <header>
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <IconButton label="Yopish" onClick={onClose}>
           <X size={18} />
         </IconButton>
@@ -1946,11 +1948,13 @@ function Settings({
   data: Studio;
   onSaved: (message: string) => Promise<void>;
 }) {
-  const [providerId, setProviderId] = useState("deepseek");
+  const [providerId, setProviderId] = useState(
+    data.integrations.default_provider_id || data.providers[0]?.id || "",
+  );
   const provider = data.providers.find((p) => p.id === providerId);
   const [customId, setCustomId] = useState("");
-  const [providerName, setProviderName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
+  const [providerName, setProviderName] = useState(provider?.name ?? "");
+  const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? "");
   const [key, setKey] = useState(""),
     [model, setModel] = useState(provider?.model ?? ""),
     [busy, setBusy] = useState(false),
@@ -2048,7 +2052,11 @@ function Settings({
           </div>
           <div>
             <h2>AI provayderlar</h2>
-            <p>Har bir agent uchun provayderni alohida tanlash mumkin.</p>
+            <p>
+              {data.integrations.provider_locked
+                ? `Bu serverda ${provider?.name || providerId} ishlatiladi.`
+                : "Har bir agent uchun provayderni alohida tanlash mumkin."}
+            </p>
           </div>
           <span className={`tag ${provider?.configured ? "" : "muted"}`}>
             {provider?.configured ? "Sozlangan" : "Ulanmagan"}
@@ -2067,7 +2075,9 @@ function Settings({
                   {p.name}
                 </option>
               ))}
-              <option value="new">Yangi provayder qo‘shish</option>
+              {!data.integrations.provider_locked && (
+                <option value="new">Yangi provayder qo‘shish</option>
+              )}
             </select>
           </label>
           {providerId === "new" && (
@@ -2098,6 +2108,7 @@ function Settings({
                 <input
                   type="url"
                   required
+                  readOnly={data.integrations.provider_locked}
                   value={baseUrl}
                   maxLength={250}
                   onChange={(e) => setBaseUrl(e.target.value)}

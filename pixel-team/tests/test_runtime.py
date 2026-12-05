@@ -400,6 +400,56 @@ def test_custom_provider_is_selected_without_deepseek_payload_or_secret_leak(
         assert {p["id"] for p in snapshot["providers"]} == {"alternate", "deepseek"}
 
 
+def test_deployment_provider_lock_blocks_other_ids_and_endpoints(
+    tmp_path, password_hash, monkeypatch
+):
+    endpoint = "https://api.smartface.uz/v1"
+    monkeypatch.setenv("PIXEL_PROVIDER_ORIGINS", "https://api.smartface.uz")
+    monkeypatch.setenv("PIXEL_PROVIDER_LOCK", "smartface=" + endpoint)
+    calls = []
+
+    def handler(request):
+        assert request.url.host == "api.smartface.uz"
+        assert request.headers["Authorization"] == "Bearer synthetic-smartface"
+        calls.append(request.url.path)
+        return response()
+
+    with running(tmp_path, password_hash, handler) as (client, app):
+        app.state.db.save_setting("agent_providers", {"qa": "deepseek"})
+        path = "/api/providers/smartface"
+        config = {
+            "name": "Smartface",
+            "api_key": "synthetic-smartface",
+            "model": "verified-model",
+        }
+        assert client.post("/api/provider", json=config).status_code == 403
+        assert client.post("/api/providers/deepseek/test").status_code == 403
+        assert (
+            client.patch("/api/agents/qa", json={"provider_id": "deepseek"}).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                path, json={**config, "base_url": "https://openrouter.ai/api/v1"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.put(path, json={**config, "base_url": endpoint}).status_code == 200
+        )
+        status = client.get("/api/studio").json()
+        assert status["integrations"]["provider_locked"]
+        assert [provider["id"] for provider in status["providers"]] == ["smartface"]
+        assert {agent["provider_id"] for agent in status["agents"]} == {"smartface"}
+        assert client.post(
+            "/api/messages", json={"project_id": "default", "text": "@qa Sinov"}
+        ).json()["queued"]
+        wait_for(
+            client, lambda state: any(m["sender"] == "qa" for m in state["messages"])
+        )
+        assert calls == ["/v1/chat/completions"]
+
+
 def test_team_clarification_preserves_owner_request_and_bounds_handoffs(
     tmp_path, password_hash
 ):

@@ -74,6 +74,8 @@ export type Studio = {
   integrations: {
     provider: boolean;
     model: string;
+    default_provider_id: string;
+    provider_locked: boolean;
     telegram: boolean;
     telegram_status: {
       configured: boolean;

@@ -46,11 +46,33 @@ def validate_endpoint(value):
 class Providers:
     def __init__(self, db, cipher, transport=None):
         self.db, self.cipher, self.transport = db, cipher, transport
+        policy = os.getenv("PIXEL_PROVIDER_LOCK", "").strip()
+        self.locked_id, separator, self.locked_endpoint = policy.partition("=")
+        if policy:
+            if not separator or not PROVIDER_ID.fullmatch(self.locked_id):
+                raise ValueError(
+                    "PIXEL_PROVIDER_LOCK must contain provider-id=HTTPS-base-url"
+                )
+            self.locked_endpoint = validate_endpoint(self.locked_endpoint)
+
+    @property
+    def default_id(self):
+        return self.locked_id or DEEPSEEK["id"]
+
+    def allows(self, provider_id):
+        return not self.locked_id or self.locked_id == provider_id
+
+    def allows_endpoint(self, endpoint):
+        return not self.locked_endpoint or self.locked_endpoint == endpoint
 
     def configuration(self, provider_id):
+        if not self.allows(provider_id):
+            return {}
         if provider_id == "deepseek":
-            return {**self.db.setting("provider", {}), **DEEPSEEK}
-        return self.db.setting(f"provider:{provider_id}", {})
+            config = {**self.db.setting("provider", {}), **DEEPSEEK}
+        else:
+            config = self.db.setting(f"provider:{provider_id}", {})
+        return config if self.allows_endpoint(config.get("base_url")) else {}
 
     def public(self):
         with self.db.connect() as conn:
@@ -61,20 +83,27 @@ class Providers:
                 )
             ]
         result = []
-        for provider_id in ["deepseek", *ids]:
+        for provider_id in [self.locked_id] if self.locked_id else ["deepseek", *ids]:
             config = self.configuration(provider_id)
             result.append(
                 {
-                    **{
-                        key: config.get(key, "")
-                        for key in ("id", "name", "adapter", "base_url", "model")
-                    },
+                    "id": provider_id,
+                    "name": config.get("name", provider_id),
+                    "adapter": config.get("adapter", "openai-compatible"),
+                    "base_url": config.get("base_url", self.locked_endpoint),
+                    "model": config.get("model", ""),
                     "configured": bool(config.get("encrypted_key")),
                 }
             )
         return result
 
     def connection(self, config, model):
+        if not self.allows(config["id"]) or not self.allows_endpoint(
+            config["base_url"]
+        ):
+            raise ValueError(
+                "This provider is disabled by the deployment configuration"
+            )
         if config.get("adapter") != "deepseek":
             validate_endpoint(config["base_url"])
         return OpenAICompatible(

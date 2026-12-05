@@ -61,6 +61,9 @@ Changing the hash invalidates old sessions. Do not place raw passwords in argv.
   Each credential is encrypted separately. The model-catalog test makes
   no completion request. Extra provider origins may be enabled by the operator
   via the space-separated PIXEL_PROVIDER_ORIGINS setting.
+  On single-provider installations, set `PIXEL_PROVIDER_LOCK` to
+  `provider-id=https://provider.example/v1` to require that exact provider and
+  endpoint for all five roles.
 - Agent answers use rendered GFM Markdown and explicit no-chain-of-thought,
   concise-response rules. Reasoning wrappers are discarded before persistence.
 - Agents receive the configured server facts. Runner-related questions can include

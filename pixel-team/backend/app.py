@@ -30,7 +30,7 @@ from .team import TASK_KINDS_SQL
 from .telegram import TelegramBridge
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 load_dotenv(ROOT / ".env", override=False)
 
 
@@ -188,12 +188,14 @@ def create_app(
         for agent in snapshot["agents"]:
             agent["monthly_call_limit"] = agent_limits.get(agent["id"])
             agent["provider_id"] = runtime.provider_for(agent["id"])
-        provider = db.setting("provider", {})
+        provider = runtime.providers.configuration(runtime.providers.default_id)
         return {
             **snapshot,
             "integrations": {
                 "provider": bool(provider.get("encrypted_key")),
                 "model": provider.get("model", ""),
+                "default_provider_id": runtime.providers.default_id,
+                "provider_locked": bool(runtime.providers.locked_id),
                 "telegram": telegram.connected,
                 "telegram_status": telegram.state(),
                 "github": False,
@@ -598,6 +600,8 @@ def create_app(
 
     @app.patch("/api/agents/{agent_id}")
     def update_agent(agent_id: str, payload: AgentInput):
+        if payload.provider_id and not runtime.providers.allows(payload.provider_id):
+            raise HTTPException(403, "Bu serverda shu provayder o‘chiq")
         if payload.provider_id and not runtime.providers.configuration(
             payload.provider_id
         ).get("encrypted_key"):
@@ -615,7 +619,10 @@ def create_app(
                 )
                 conn.execute(
                     "UPDATE settings SET value=json_set(value,?,?) WHERE key='agent_providers'",
-                    (f"$.{agent_id}", payload.provider_id or "deepseek"),
+                    (
+                        f"$.{agent_id}",
+                        payload.provider_id or runtime.providers.default_id,
+                    ),
                 )
             if "monthly_call_limit" in payload.model_fields_set:
                 conn.execute(
@@ -636,6 +643,8 @@ def create_app(
     def save_provider(payload: ProviderInput, provider_id: str):
         if provider_id == "new" or not PROVIDER_ID.fullmatch(provider_id):
             raise HTTPException(422, "Provayder ID noto‘g‘ri")
+        if not runtime.providers.allows(provider_id):
+            raise HTTPException(403, "Bu serverda shu provayder o‘chiq")
         if not payload.model.strip():
             raise HTTPException(422, "Model ID bo‘sh bo‘lishi mumkin emas")
         old = runtime.providers.configuration(provider_id)
@@ -647,6 +656,8 @@ def create_app(
                 raise HTTPException(422, str(error)) from None
             if old and old.get("base_url") != endpoint and not payload.api_key.strip():
                 raise HTTPException(422, "Manzil o‘zgarsa yangi API kalitini kiriting")
+        if not runtime.providers.allows_endpoint(endpoint):
+            raise HTTPException(403, "Bu serverda provayder manzili belgilangan")
         encrypted = (
             provider_cipher.encrypt(payload.api_key.strip().encode()).decode()
             if payload.api_key.strip()
@@ -687,6 +698,8 @@ def create_app(
 
     @app.post("/api/providers/{provider_id}/test")
     async def test_provider(provider_id: str):
+        if not runtime.providers.allows(provider_id):
+            raise HTTPException(403, "Bu serverda shu provayder o‘chiq")
         provider = runtime.providers.configuration(provider_id)
         if not provider.get("encrypted_key"):
             raise HTTPException(409, "Avval API kalitini saqlang")

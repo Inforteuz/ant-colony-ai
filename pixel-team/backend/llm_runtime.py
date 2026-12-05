@@ -90,7 +90,11 @@ class TextRuntime:
         return {**DEFAULT_LIMITS, **self.db.setting("limits", {})}
 
     def provider_for(self, agent_id):
-        return self.db.setting("agent_providers", {}).get(agent_id, "deepseek")
+        if self.providers.locked_id:
+            return self.providers.locked_id
+        return self.db.setting("agent_providers", {}).get(
+            agent_id, self.providers.default_id
+        )
 
     def enabled(self, agent_id=None):
         if not self.limits()["paid_calls_enabled"]:
