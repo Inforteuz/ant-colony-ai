@@ -58,8 +58,9 @@ A database alone cannot decrypt stored provider keys without that key file.
 
 Smartface is configured for the five production roles. The active model for
 each role is visible in Studio and each recorded request. One API text turn
-runs at a time, with a 90-second timeout and no automatic paid
-retry. `@developer`, `@qa`, `@devops`, `@security`, and `@supervisor` address a role.
+runs at a time, with a 90-second timeout. Transient failures (HTTP 408/425/429/5xx,
+empty or malformed replies) are retried up to three attempts in total with 4 s
+and 20 s backoff; permanent errors are not. `@developer`, `@qa`, `@devops`, `@security`, and `@supervisor` address a role.
 Normal text goes to Supervisor. Tasks produce reviewable proposals and go to
 `review`; they do not execute code or become falsely marked completed.
 
@@ -76,7 +77,7 @@ Responses are prompted to be concise and final-only; common reasoning wrappers a
 discarded before persistence, and agent Markdown renders without raw HTML. Each
 prompt includes the configured public URL, environment and server host/IP facts,
 while the text-only boundary remains unchanged.
-Task retry is an explicit authenticated/CSRF-protected operation; chat retries
+After those attempts, task retry is an explicit authenticated/CSRF-protected operation; chat retries
 require a new owner message. Budget-paused jobs never trigger endless request loops.
 
 The five Telegram bots share the bounded text queue and send role-specific
