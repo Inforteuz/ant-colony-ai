@@ -241,3 +241,64 @@ def test_telegram_tasdiq_and_rad_commands(tmp_path, monkeypatch):
         "Ikkinchi": "rejected",
     }
     assert any("pull/1" in n for n in notes) and any("Rad etildi" in n for n in notes)
+
+
+def test_cut_off_chat_answer_is_retried_once_with_more_room(tmp_path):
+    import time
+
+    seen = []
+
+    def model(request):
+        body = json.loads(request.content)
+        seen.append(body["max_tokens"])
+        cut = len(seen) == 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": "Hali tugamagan gap, davomi"},
+                        "finish_reason": "length" if cut else "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 9},
+            },
+        )
+
+    app = create_app(tmp_path, hash_password(PASSWORD), llm_transport=httpx.MockTransport(model))
+    key = Fernet((tmp_path / "provider.key").read_bytes())
+    app.state.db.save_setting(
+        "provider", {"encrypted_key": key.encrypt(b"k").decode(), "model": "m"}
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+        client.headers["X-CSRF-Token"] = client.post(
+            "/api/auth/login", json={"password": PASSWORD}
+        ).json()["csrf_token"]
+        client.post("/api/messages", json={"project_id": "default", "text": "Salom"})
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and len(seen) < 2:
+            time.sleep(0.05)
+    assert len(seen) == 2 and seen[1] > seen[0]
+
+
+def test_reply_to_another_bots_message_is_routed_by_its_quoted_words(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    app = create_app(tmp_path)
+    bridge, db = app.state.telegram, app.state.db
+    with db.connect() as conn:
+        outbox = db.id()
+        conn.execute(
+            "INSERT INTO telegram_outbox VALUES (?,?,?,?,?,'sent',?,NULL)",
+            (outbox, "devops", -700, 1, "Studio o‘lchoviga ko‘ra, RAM 7.57 GiB dan 2.60 GiB band", time.time()),
+        )
+    reply = {
+        "reply_to_message": {
+            "message_id": 999,
+            "text": "Studio o'lchoviga ko'ra, RAM 7.57 GiB dan 2.60 GiB band (34%)",
+        }
+    }
+    assert bridge.replied_agent(reply) == "devops"
+    assert bridge.replied_agent({"reply_to_message": {"message_id": 5, "text": "Boshqa matn"}}) is None

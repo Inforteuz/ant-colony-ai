@@ -48,6 +48,9 @@ TRANSIENT_CODES = {
 }
 
 
+BOOSTED_OUTPUT_TOKENS = 1024
+
+
 def is_transient(code):
     return code in TRANSIENT_CODES or (
         code.startswith("http_") and code[5:].isdigit() and int(code[5:]) >= 500
@@ -148,6 +151,7 @@ class TextRuntime:
         self.active = {}
         self.attempts = {}
         self.retry_at = {}
+        self.boosted = set()
         self.closed = False
 
     def limits(self):
@@ -631,7 +635,17 @@ class TextRuntime:
 
     def fail(self, job, code, usage_id=None):
         attempt = self.attempts.get(job["id"], 1)
-        if is_transient(code) and attempt < MAX_ATTEMPTS and not self.closed:
+        # A cut-off short answer is retried once with a larger output allowance.
+        cut_off = (
+            code == "output_limit"
+            and attempt < 2
+            and job["id"] not in self.boosted
+        )
+        if cut_off:
+            self.boosted.add(job["id"])
+        if (
+            cut_off or is_transient(code) and attempt < MAX_ATTEMPTS
+        ) and not self.closed:
             with self.db.connect() as conn:
                 requeued = conn.execute(
                     "UPDATE jobs SET status='queued',error_code=?,updated_at=? WHERE id=? AND status='running'",
@@ -644,7 +658,9 @@ class TextRuntime:
                     )
                 if requeued:
                     self.attempts[job["id"]] = attempt + 1
-                    self.retry_at[job["id"]] = time.time() + RETRY_DELAYS[attempt - 1]
+                    self.retry_at[job["id"]] = time.time() + (
+                        0 if cut_off else RETRY_DELAYS[attempt - 1]
+                    )
                     self.db.job_step(conn, job["id"], "retry")
                     self.db.event(
                         conn,
@@ -655,6 +671,7 @@ class TextRuntime:
                     return
         self.attempts.pop(job["id"], None)
         self.retry_at.pop(job["id"], None)
+        self.boosted.discard(job["id"])
         with self.db.connect() as conn:
             changed = conn.execute(
                 "UPDATE jobs SET status='failed',error_code=?,updated_at=? WHERE id=? AND status='running'",
@@ -799,6 +816,8 @@ class TextRuntime:
             output_limit = (
                 code_change.PR_OUTPUT_TOKENS
                 if pr_mode
+                else BOOSTED_OUTPUT_TOKENS
+                if job["id"] in self.boosted
                 else min(limits["max_output_tokens"], output_cap)
             )
             bound = (

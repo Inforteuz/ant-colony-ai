@@ -751,13 +751,41 @@ class TelegramBridge:
         publish(conn, self.db, role, self.chat_id, None, text)
 
     def replied_agent(self, msg):
-        author = (msg.get("reply_to_message") or {}).get("from") or {}
-        if not author.get("is_bot"):
+        target = msg.get("reply_to_message") or {}
+        author = target.get("from") or {}
+        if author.get("is_bot"):
+            role = next(
+                (r for r in ROLES if self.bot_id(r) == str(author.get("id"))), None
+            )
+            if role:
+                return role
+        # Telegram may omit or reshape the author of another bot's message. Our own
+        # outbox records which role sent every message, so use it as the source of truth.
+        message_id = target.get("message_id")
+        if type(message_id) is not int:
             return None
-        return next(
-            (role for role in ROLES if self.bot_id(role) == str(author.get("id"))),
-            None,
-        )
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT agent_id FROM telegram_outbox WHERE chat_id=? AND telegram_message_id=? LIMIT 1",
+                (self.chat_id, message_id),
+            ).fetchone()
+            if row is None and target.get("text"):
+                # Basic groups give every bot its own message IDs, so fall back to the quoted words.
+                wanted = key(telegram_text(target["text"]))[:40]
+                if len(wanted) >= 12:
+                    row = next(
+                        (
+                            item
+                            for item in conn.execute(
+                                "SELECT agent_id,text FROM telegram_outbox WHERE chat_id=? "
+                                "AND status='sent' ORDER BY created_at DESC LIMIT 200",
+                                (self.chat_id,),
+                            )
+                            if key(telegram_text(item["text"])).startswith(wanted)
+                        ),
+                        None,
+                    )
+        return row["agent_id"] if row and row["agent_id"] in ROLES else None
 
     def address(self, text):
         urgent = text.casefold().startswith("/urgent ")
