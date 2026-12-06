@@ -508,6 +508,34 @@ class TextRuntime:
             )
         return agent, messages
 
+    def notify_owner(self, conn, job, text, key, gap):
+        """Tell the Telegram chat about a limit once per gap; silent for Studio-only work."""
+        route = conn.execute(
+            "SELECT r.chat_id,r.message_id,s.inbox_id FROM telegram_routes r "
+            "LEFT JOIN telegram_job_sources s USING(job_id) WHERE r.job_id=?",
+            (job["id"],),
+        ).fetchone()
+        if not route:
+            return
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key=?", (f"notice:{key}",)
+        ).fetchone()
+        if row and time.time() - float(row["value"]) < gap:
+            return
+        conn.execute(
+            "INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (f"notice:{key}", str(time.time())),
+        )
+        publish(
+            conn,
+            self.db,
+            "supervisor",
+            route["chat_id"],
+            route["message_id"],
+            text,
+            inbox_id=route["inbox_id"],
+        )
+
     def reserve(self, job, model, bound, provider_id):
         limits = self.limits()
         agent_limit = self.db.setting("agent_call_limits", {}).get(job["agent_id"])
@@ -522,6 +550,13 @@ class TextRuntime:
                 conn.execute(
                     "UPDATE jobs SET status='paused',error_code='calls_paused' WHERE id=?",
                     (job["id"],),
+                )
+                self.notify_owner(
+                    conn,
+                    job,
+                    "Pulli AI chaqiruvlari Studio’da o‘chirilgan. Yoqilgach davom etaman.",
+                    "calls_paused",
+                    6 * 3600,
                 )
                 if job["source_kind"] in (*TEAM_STAGES, "task"):
                     conn.execute(
@@ -555,6 +590,14 @@ class TextRuntime:
                         "UPDATE tasks SET status='paused' WHERE id=?",
                         (job["reference_id"],),
                     )
+                self.notify_owner(
+                    conn,
+                    job,
+                    "Oylik AI limiti tugadi, shuning uchun javob bera olmayapman. "
+                    "Studio → Sozlamalar’da limitni oshiring, so‘ng xabarni qayta yuboring.",
+                    "budget_stop",
+                    3 * 3600,
+                )
                 self.db.event(
                     conn,
                     "budget_stop",
@@ -562,6 +605,14 @@ class TextRuntime:
                     job["project_id"],
                 )
                 return None
+            if row["n"] + 1 >= 0.8 * limits["monthly_call_limit"]:
+                self.notify_owner(
+                    conn,
+                    job,
+                    f"Eslatma: oylik AI limitining 80% ishlatildi ({row['n'] + 1}/{limits['monthly_call_limit']} so‘rov).",
+                    f"budget_warn:{month_start()}",
+                    40 * 86400,
+                )
             usage_id = self.db.id()
             conn.execute(
                 "INSERT INTO llm_usage(id,job_id,agent_id,model,status,budget_tokens,created_at,provider_id) VALUES (?,?,?,?,'reserved',?,?,?)",
@@ -828,7 +879,7 @@ class TextRuntime:
                     text = (
                         f"{summary}\n\nFayllar: "
                         + ", ".join(f"`{path}`" for path, _ in files)
-                        + ".\nStudio → Kod takliflari bo‘limida ko‘rib chiqib tasdiqlang. Tasdiqlamaguningizcha hech narsa yuborilmaydi."
+                        + f".\nTasdiqlash uchun /tasdiq, rad etish uchun /rad yozing (yoki Studio → Runner → Kod takliflari). Tasdiqlamaguningizcha GitHub'ga hech narsa yuborilmaydi."
                     )
             with self.db.connect() as conn:
                 chat_reply = (

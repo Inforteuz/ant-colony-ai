@@ -152,3 +152,92 @@ def test_developer_reply_with_file_blocks_becomes_a_pending_proposal(tmp_path):
         assert listed[0]["files"] == ["hello.txt"] and listed[0]["status"] == "proposed"
         assert seen[0]["max_tokens"] == code_change.PR_OUTPUT_TOKENS
         assert any("<<<FILE" in m["content"] for m in seen[0]["messages"])
+
+
+def test_watchdog_reports_once_then_recovery():
+    from backend import watchdog
+
+    host = {
+        "ram_total_gib": 8.0,
+        "ram_available_gib": 0.3,
+        "disk_total_gib": 100.0,
+        "disk_available_gib": 50.0,
+    }
+    found = watchdog.problems(host, False)
+    assert set(found) == {"ram", "health"}
+    messages, state = watchdog.decide({}, found, 1000)
+    assert len(messages) == 2
+    assert watchdog.decide(state, found, 1100)[0] == []
+    assert len(watchdog.decide(state, found, 1000 + watchdog.REPEAT_AFTER)[0]) == 2
+    assert "me’yorga" in watchdog.decide(state, {}, 2000)[0][0]
+    assert watchdog.problems({**host, "ram_available_gib": 4.0}, True) == {}
+
+
+def test_telegram_tasdiq_and_rad_commands(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+
+    def github(request):
+        p, m = request.url.path, request.method
+        if p == "/repos/o/r":
+            return httpx.Response(200, json={"full_name": "o/r", "default_branch": "main"})
+        if p.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, json={"object": {"sha": "a"}})
+        if m == "GET":
+            return httpx.Response(404, json={})
+        if p.endswith("/pulls"):
+            return httpx.Response(201, json={"html_url": "https://github.com/o/r/pull/1"})
+        return httpx.Response(201, json={})
+
+    app = create_app(tmp_path, github_transport=httpx.MockTransport(github))
+    bridge, db = app.state.telegram, app.state.db
+    key = Fernet((tmp_path / "provider.key").read_bytes())
+    db.save_setting(
+        "github:default",
+        {"repository": "o/r", "encrypted_token": key.encrypt(b"t").decode()},
+    )
+    with db.connect() as conn:
+        code_change.save(conn, db, "default", "developer", "Birinchi", [("a.txt", "x\n")])
+        code_change.save(conn, db, "default", "developer", "Ikkinchi", [("b.txt", "y\n")])
+
+    def send(update_id, text):
+        bridge.accept_updates(
+            [
+                {
+                    "update_id": update_id,
+                    "message": {
+                        "chat": {"id": -700, "type": "group"},
+                        "from": {"id": 123},
+                        "date": int(time.time()),
+                        "message_id": update_id,
+                        "text": text,
+                    },
+                }
+            ]
+        )
+
+    async def run():
+        async with httpx.AsyncClient() as client:
+            for n, text in ((1, "/tasdiq"), (2, "/rad")):
+                send(n, text)
+                with db.connect() as conn:
+                    row = conn.execute(
+                        "SELECT * FROM telegram_inbox WHERE message_id=?", (n,)
+                    ).fetchone()
+                await bridge.handle(client, dict(row))
+
+    asyncio.run(run())
+    with db.connect() as conn:
+        statuses = {
+            r["title"]: r["status"]
+            for r in conn.execute("SELECT title,status FROM code_proposals")
+        }
+        notes = [r["text"] for r in conn.execute("SELECT text FROM telegram_outbox")]
+    assert statuses == {"Birinchi": "rejected", "Ikkinchi": "opened"} or statuses == {
+        "Birinchi": "opened",
+        "Ikkinchi": "rejected",
+    }
+    assert any("pull/1" in n for n in notes) and any("Rad etildi" in n for n in notes)

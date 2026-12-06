@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import code_change, watchdog
 from .task_results import find_task, host_result, key, telegram_result
 from .team import TEAM_STAGES
 from .telegram_context import (
@@ -218,6 +219,20 @@ class TelegramBridge:
             *(asyncio.create_task(self.poll(role)) for role in ROLES),
             asyncio.create_task(self.process()),
             asyncio.create_task(self.track_progress()),
+            *(
+                [
+                    asyncio.create_task(
+                        watchdog.run(
+                            self,
+                            self.runtime,
+                            self.runtime.host_sampler,
+                            self.runtime.deployment_info()["public_url"],
+                        )
+                    )
+                ]
+                if self.runtime.host_sampler or os.getenv("PIXEL_WATCHDOG") == "1"
+                else []
+            ),
         ]
 
     async def stop(self):
@@ -700,6 +715,41 @@ class TelegramBridge:
                 (update["id"],),
             )
 
+    async def proposal_command(self, update, msg, command, text):
+        prefix = text.split(None, 1)[1].strip() if " " in text else ""
+        with self.db.connect() as conn:
+            row = code_change.latest_pending(conn, self.project, prefix)
+        if row is None:
+            note = "Kutayotgan kod taklifi yo‘q."
+        elif command == "/rad":
+            code_change.reject(self.db, row["id"])
+            note = f"Rad etildi: {row['title']}"
+        elif not self.runtime.github:
+            note = "GitHub ulanmagan."
+        else:
+            try:
+                url = await code_change.approve(self.db, self.runtime.github, row["id"])
+                note = f"Draft PR ochildi: {url}"
+            except (LookupError, ValueError) as error:
+                note = f"PR ochilmadi: {error}"
+        with self.db.connect() as conn:
+            publish(
+                conn,
+                self.db,
+                "supervisor",
+                self.chat_id,
+                msg["message_id"],
+                note,
+                inbox_id=update["id"],
+            )
+            conn.execute(
+                "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
+                (update["id"],),
+            )
+
+    def publish_note(self, conn, role, text):
+        publish(conn, self.db, role, self.chat_id, None, text)
+
     def replied_agent(self, msg):
         author = (msg.get("reply_to_message") or {}).get("from") or {}
         if not author.get("is_bot"):
@@ -843,6 +893,10 @@ class TelegramBridge:
         replying_to = self.replied_agent(msg)
         if msg.get("text") and text.casefold() == "/pin":
             await self.pin_reply(client, update, msg)
+            return
+        command = text.split(None, 1)[0].casefold() if msg.get("text") and text else ""
+        if command in {"/tasdiq", "/rad"}:
+            await self.proposal_command(update, msg, command, text)
             return
         if msg.get("text") and text.casefold() == "/status":
             with self.db.connect() as conn:

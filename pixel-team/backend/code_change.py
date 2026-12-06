@@ -153,3 +153,56 @@ async def publish_pull_request(github, project_id, proposal):
             },
         )
     return pull["html_url"]
+
+
+def latest_pending(conn, project_id, prefix=""):
+    return conn.execute(
+        "SELECT * FROM code_proposals WHERE project_id=? AND status='proposed' AND id LIKE ? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (project_id, prefix.replace("%", "").replace("_", "") + "%"),
+    ).fetchone()
+
+
+def reject(db, proposal_id):
+    with db.connect() as conn:
+        return bool(
+            conn.execute(
+                "UPDATE code_proposals SET status='rejected' WHERE id=? AND status='proposed'",
+                (proposal_id,),
+            ).rowcount
+        )
+
+
+async def approve(db, github, proposal_id):
+    """Publish a pending proposal. Returns the PR URL or raises ValueError(owner-facing text)."""
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM code_proposals WHERE id=?", (proposal_id,)
+        ).fetchone()
+        if not row or row["status"] != "proposed":
+            raise LookupError("Taklif allaqachon ko‘rib chiqilgan yoki topilmadi")
+        conn.execute(
+            "UPDATE code_proposals SET status='publishing' WHERE id=?", (proposal_id,)
+        )
+    try:
+        url = await publish_pull_request(github, row["project_id"], dict(row))
+    except (GitHubError, ValueError) as error:
+        detail = (
+            str(error)
+            if isinstance(error, ValueError)
+            else f"GitHub rad etdi (HTTP {error.status}). Token yozish huquqini tekshiring."
+        )
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE code_proposals SET status='proposed',error=? WHERE id=?",
+                (detail, proposal_id),
+            )
+        raise ValueError(detail) from None
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE code_proposals SET status='opened',pr_url=?,error=NULL WHERE id=?",
+            (url, proposal_id),
+        )
+        db.event(conn, "pull_request", "Pull request ochildi.", row["project_id"])
+    return url

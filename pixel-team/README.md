@@ -143,6 +143,10 @@ finished or asking to read Studio uses that task record. Plain requests such as
 `DevOpsdan so‘ra` can route to the selected bot. A supported public health check
 uses Studio’s configured HTTPS URL and identifies the probe’s network.
 
+## Unprompted reports
+
+With `PIXEL_TASK_HOST_CHECKS=1`, DevOps checks the host every five minutes with zero model requests. It posts in the group when free RAM drops below 8%, free disk below 10% or the public `/health/ready` fails, repeats at most every six hours and reports recovery. Supervisor tells the group when the monthly AI budget is 80% used, when it is exhausted and when paid calls are switched off.
+
 ## GitHub
 
 Connect one repository per project in Studio **Settings → GitHub**. Public
@@ -154,7 +158,7 @@ open PRs or CI. To read an individual file, use a request like
 **Pull requests from Developer.** Ask `@developer README.md ga ... qo‘shib PR och`.
 Developer replies with complete file blocks (at most 5 files, 16,000 characters each; never
 `.github/`, `.env` or paths outside the repository). Studio saves the reply as a
-proposal under Runner → Kod takliflari. Nothing leaves Studio until the owner
+proposal under Runner → Kod takliflari. In Telegram the owner answers `/tasdiq` (publish the latest proposal, or `/tasdiq <id-prefix>`) or `/rad`. Nothing leaves Studio until the owner
 approves it. Approval creates a `pixel-team/<id>` branch from the default
 branch, commits the files and opens a **draft** pull request. Studio never writes to
 the default branch and never merges. The stored GitHub token needs Contents and

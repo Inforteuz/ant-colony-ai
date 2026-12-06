@@ -279,52 +279,18 @@ def create_app(
 
     @app.post("/api/proposals/{proposal_id}/reject")
     async def reject_proposal(proposal_id: str):
-        with db.connect() as conn:
-            changed = conn.execute(
-                "UPDATE code_proposals SET status='rejected' WHERE id=? AND status='proposed'",
-                (proposal_id,),
-            ).rowcount
-        if not changed:
+        if not code_change.reject(db, proposal_id):
             raise HTTPException(409, "Taklif allaqachon ko‘rib chiqilgan yoki topilmadi")
         return {"status": "rejected"}
 
     @app.post("/api/proposals/{proposal_id}/approve")
     async def approve_proposal(proposal_id: str):
-        with db.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT * FROM code_proposals WHERE id=?", (proposal_id,)
-            ).fetchone()
-            if not row or row["status"] != "proposed":
-                raise HTTPException(
-                    409, "Taklif allaqachon ko‘rib chiqilgan yoki topilmadi"
-                )
-            conn.execute(
-                "UPDATE code_proposals SET status='publishing' WHERE id=?",
-                (proposal_id,),
-            )
         try:
-            url = await code_change.publish_pull_request(
-                github, row["project_id"], dict(row)
-            )
-        except (GitHubError, ValueError) as error:
-            detail = (
-                str(error)
-                if isinstance(error, ValueError)
-                else f"GitHub rad etdi (HTTP {error.status}). Token yozish huquqini tekshiring."
-            )
-            with db.connect() as conn:
-                conn.execute(
-                    "UPDATE code_proposals SET status='proposed',error=? WHERE id=?",
-                    (detail, proposal_id),
-                )
-            raise HTTPException(422, detail) from None
-        with db.connect() as conn:
-            conn.execute(
-                "UPDATE code_proposals SET status='opened',pr_url=?,error=NULL WHERE id=?",
-                (url, proposal_id),
-            )
-            db.event(conn, "pull_request", "Pull request ochildi.", row["project_id"])
+            url = await code_change.approve(db, github, proposal_id)
+        except LookupError as error:
+            raise HTTPException(409, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
         return {"status": "opened", "pr_url": url}
 
     @app.post("/api/projects/{project_id}/runner/runs", status_code=202)
