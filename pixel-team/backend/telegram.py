@@ -27,6 +27,7 @@ from .telegram_context import (
     direct_role,
     is_role_call,
     remember,
+    requested_peer,
     requested_role,
     resolve_followup,
 )
@@ -964,6 +965,10 @@ class TelegramBridge:
             or (replying_to if not explicit_task else None)
             or "supervisor"
         )
+        if msg.get("text") and not explicit_task and not peer:
+            invited = requested_peer(text)
+            if invited != agent:
+                peer = invited
         silent = self.quiet_now() and not (direct or explicit_task or urgent)
         team_greeting = (
             TEAM_GREETINGS.get(key(text)) if not direct and not silent else None

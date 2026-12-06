@@ -37,6 +37,9 @@ ROLE_CALL = re.compile(
 )
 BARE_CALL = re.compile(rf"(?:qani|{CALL_WORDS})?")
 DIRECT_ROLE = re.compile(r"^" + ROLE + r"\s*[,!:—–]\s*", re.IGNORECASE)
+PEER_REQUEST = re.compile(
+    r"\b" + ROLE + r" ham(?: \w+){0,8} (?:aytsin|yozsin|tekshirsin|korib chiqsin|fikr bersin)\b"
+)
 FOLLOWUP = re.compile(
     r"\b(?:webdan|vebdan|studiodan|saytdan) (?:kor\w*|tekshir\w*|top\w*)\b"
     r"|\b(?:tekshiruv\w*|natija\w*|vazifa\w*|ish) (?:bajar\w*|bit\w*|chiq\w*|tayyor\w*)\b"
@@ -62,6 +65,11 @@ def direct_role(text):
     if address:
         return ALIASES[address["role"].casefold()], text[address.end() :].strip()
     return None, text
+
+
+def requested_peer(text):
+    match = PEER_REQUEST.search(key(text))
+    return ALIASES[match["role"]] if match else None
 
 
 def is_role_call(text):

@@ -910,3 +910,24 @@ def test_telegram_peer_review_and_verified_owner_ping_are_bounded(
         assert not conn.execute(
             "SELECT 1 FROM messages WHERE text LIKE '%[[%'"
         ).fetchone()
+
+
+def test_hint_is_read_from_first_or_last_line_only():
+    from backend.telegram_dialogue import extract_hint
+
+    assert extract_hint("[[peer:qa]]\nJavob") == ("Javob", "peer", "qa")
+    assert extract_hint("Javob\n[[owner:decision]]") == ("Javob", "owner", "decision")
+    assert extract_hint("Javob [[peer:qa]] yana\nIkkinchi") == (
+        "Javob  yana\nIkkinchi",
+        "",
+        "",
+    )
+    assert extract_hint("[[peer:qa]]\nJavob\n[[peer:devops]]")[1:] == ("", "")
+
+
+def test_owner_can_invite_a_colleague_in_plain_words():
+    from backend.telegram_context import requested_peer
+
+    assert requested_peer("Developer ham buni tekshirsin") == "developer"
+    assert requested_peer("DevOps, QA ham bu haqda fikr bersin") == "qa"
+    assert requested_peer("Salom, qalaysizlar") is None

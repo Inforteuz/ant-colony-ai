@@ -11,9 +11,9 @@ OWNER_PING_GAP = 10 * 60
 
 
 def extract_hint(text):
-    """Act only on one unambiguous final-line hint."""
-    last = text.rsplit("\n", 1)[-1].strip()
-    matched = HINT.fullmatch(last)
+    """Act only on one unambiguous hint on a line by itself."""
+    first, last = text.split("\n", 1)[0].strip(), text.rsplit("\n", 1)[-1].strip()
+    matched = HINT.fullmatch(first) or HINT.fullmatch(last)
     visible = HINT.sub("", text).strip()
     if matched and len(HINT.findall(text)) == 1:
         return visible, matched[1].lower(), matched[2].lower()

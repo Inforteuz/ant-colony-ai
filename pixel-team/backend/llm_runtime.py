@@ -380,12 +380,12 @@ class TextRuntime:
             ):
                 roles = ", ".join(role for role in ROLES if role != job["agent_id"])
                 rules.append(
-                    f"If another specialty would add a specific check or catch a real risk, put {ROLE_HINT} on its own last line. "
+                    f"If another specialty would add a specific check or catch a real risk, put {ROLE_HINT} alone on the first line, then give your answer. "
                     f"Allowed roles: {roles}. The teammate replies in this chat. Skip for greetings and routine answers."
                 )
             if self.telegram.owner_mentions:
                 rules.append(
-                    f"If only the owner can resolve a material blocker, ask one direct question and put {OWNER_HINT} on its own last line. "
+                    f"If only the owner can resolve a material blocker, put {OWNER_HINT} alone on the first line, then ask one direct question. "
                     "Skip for ordinary follow-up questions. Use at most one hint. Never write a Telegram username yourself."
                 )
             if rules:
@@ -721,7 +721,7 @@ class TextRuntime:
                 )
                 return
             if stage not in TEAM_STAGES:
-                hint, value = (candidate, option) if not interrupted else ("", "")
+                hint, value = candidate, option
             with self.db.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if (
@@ -754,7 +754,7 @@ class TextRuntime:
                     telegram_text,
                     hint,
                     value,
-                    owner_question=text.rstrip().endswith("?") and text.count("?") == 1,
+                    owner_question=text.count("?") == 1,
                 )
                 self.db.job_step(conn, job["id"], "saved")
                 conn.execute(
