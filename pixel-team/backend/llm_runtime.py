@@ -771,7 +771,7 @@ class TextRuntime:
                 self.github
                 and stage in {"message", "task"}
                 and job["agent_id"] == "developer"
-                and code_change.PR_REQUEST.search(messages[-1]["content"])
+                and code_change.wants_pull_request(messages[-1]["content"])
             )
             pr_blocked = ""
             if pr_mode:
@@ -789,6 +789,14 @@ class TextRuntime:
                         source = None
                         if error.status != 404:
                             pr_blocked = f"{path} could not be read from GitHub"
+                        else:
+                            messages.insert(
+                                -1,
+                                {
+                                    "role": "user",
+                                    "content": f"{path} does not exist in the repository yet; create it as a new file.",
+                                },
+                            )
                     except ValueError:
                         source = None
                         pr_blocked = f"{path} is too large to replace safely"

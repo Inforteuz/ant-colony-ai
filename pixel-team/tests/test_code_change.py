@@ -339,3 +339,36 @@ def test_pull_request_turn_is_blocked_when_repository_is_not_connected(tmp_path)
         time.sleep(0.4)
         assert client.get("/api/projects/default/proposals").json() == []
     assert "Do NOT produce file blocks" in json.dumps(seen[0])
+
+
+def test_file_requests_count_as_proposals_and_empty_repo_gets_first_commit(tmp_path):
+    assert code_change.wants_pull_request("o'zing readme.md yarat")
+    assert code_change.wants_pull_request("src/app.py ni o'zgartir")
+    assert not code_change.wants_pull_request("Bugun ob-havo qanday?")
+    calls = []
+
+    def github(request):
+        p, m = request.url.path, request.method
+        calls.append((m, p))
+        if p == "/repos/o/r" and m == "GET":
+            return httpx.Response(200, json={"full_name": "o/r", "default_branch": "main"})
+        if p.endswith("/git/ref/heads/main"):
+            return httpx.Response(409, json={"message": "Git Repository is empty."})
+        if m == "PUT":
+            assert "branch" not in json.loads(request.content)
+            return httpx.Response(201, json={})
+        raise AssertionError((m, p))
+
+    app = create_app(tmp_path, github_transport=httpx.MockTransport(github))
+    db = app.state.db
+    key = Fernet((tmp_path / "provider.key").read_bytes())
+    db.save_setting(
+        "github:default",
+        {"repository": "o/r", "encrypted_token": key.encrypt(b"t").decode()},
+    )
+    import asyncio
+
+    with db.connect() as conn:
+        proposal = code_change.save(conn, db, "default", "developer", "README", [("README.md", "# x\n")])
+    url = asyncio.run(code_change.approve(db, app.state.runtime.github, proposal))
+    assert "github.com/o/r" in url and ("PUT", "/repos/o/r/contents/README.md") in calls

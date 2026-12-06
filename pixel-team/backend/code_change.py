@@ -13,6 +13,10 @@ PR_REQUEST = re.compile(
     r"|\b(?:och\w*|tayyorla\w*|yarat\w*|open|create)\b.{0,60}\b(?:pr|pull request\w*)\b",
     re.IGNORECASE,
 )
+FILE_ACTION = re.compile(
+    r"\b(?:yarat\w*|qo[‘'’`]sh\w*|o[‘'’`]zgartir\w*|yoz\w*|yangila\w*|tuzat\w*|create|add|update)\b",
+    re.IGNORECASE,
+)
 PATH_TOKEN = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w-]+\.[A-Za-z0-9]{1,6})(?![\w/-])")
 BLOCK = re.compile(r"<<<FILE ([^\n>]{1,200})>>>\r?\n(.*?)\r?\n?<<<END>>>", re.DOTALL)
 MAX_FILES = 5
@@ -24,8 +28,18 @@ FORMAT_RULES = (
     "<<<FILE relative/path.ext>>>\nfull new file content\n<<<END>>>\n"
     f"At most {MAX_FILES} files, each under {MAX_FILE_CHARS} characters, complete file content, no diff syntax. "
     "Change only what the request needs. Never touch .github/, secrets or .env files. "
+    "If a file's current content is not provided above, the file does not exist yet: create it from scratch. "
+    "Never ask the owner to send file content. "
     "A human reviews and approves before anything is published."
 )
+
+
+def wants_pull_request(text):
+    """An explicit PR request, or a request to create/change a named repository file."""
+    return bool(
+        PR_REQUEST.search(text)
+        or (FILE_ACTION.search(text) and requested_paths(text))
+    )
 
 
 def safe_path(path):
@@ -103,6 +117,21 @@ def listing(conn, project_id):
     ]
 
 
+async def initial_commit(github, client, prefix, proposal):
+    """An empty repository has no branch to fork. The approved files become its first commit."""
+    for path, content in json.loads(proposal["files"]):
+        await github.write(
+            client,
+            "PUT",
+            f"{prefix}/contents/{quote(path, safe='/')}",
+            {
+                "message": f"{proposal['title'][:60]}: {path}",
+                "content": base64.b64encode(content.encode()).decode(),
+            },
+        )
+    return f"https://github.com/{prefix.removeprefix('/repos/')} (repo bo‘sh edi, birinchi commit yozildi)"
+
+
 async def publish_pull_request(github, project_id, proposal):
     """Create a branch from the default branch, commit the files, open a PR. Never merges."""
     config = github.db.setting(f"github:{project_id}", {})
@@ -116,7 +145,14 @@ async def publish_pull_request(github, project_id, proposal):
     async with github.client(github.token(config["encrypted_token"])) as client:
         meta = await github.read(client, prefix)
         default = meta["default_branch"]
-        base = await github.read(client, f"{prefix}/git/ref/heads/{quote(default)}")
+        try:
+            base = await github.read(
+                client, f"{prefix}/git/ref/heads/{quote(default)}"
+            )
+        except GitHubError as error:
+            if error.status not in {404, 409}:
+                raise
+            return await initial_commit(github, client, prefix, proposal)
         await github.write(
             client,
             "POST",

@@ -729,7 +729,7 @@ class TelegramBridge:
         else:
             try:
                 url = await code_change.approve(self.db, self.runtime.github, row["id"])
-                note = f"Draft PR ochildi: {url}"
+                note = f"GitHub’ga yuborildi: {url}"
             except (LookupError, ValueError) as error:
                 note = f"PR ochilmadi: {error}"
         with self.db.connect() as conn:
@@ -919,6 +919,17 @@ class TelegramBridge:
         addressed, peer, text, urgent = self.address(display)
         handoff = requested_role(text) if msg.get("text") else None
         replying_to = self.replied_agent(msg)
+        quoted_author = ((msg.get("reply_to_message") or {}).get("from") or {})
+        # Replying to any bot is a direct address, even when we cannot tell which role sent it.
+        replying_to_bot = bool(quoted_author.get("is_bot"))
+        if msg.get("reply_to_message"):
+            with self.db.connect() as conn:
+                self.db.event(
+                    conn,
+                    "reply_route",
+                    f"reply: author_bot={replying_to_bot} author_id={quoted_author.get('id')} role={replying_to} has_text={bool(msg['reply_to_message'].get('text'))}",
+                    self.project,
+                )
         if msg.get("text") and text.casefold() == "/pin":
             await self.pin_reply(client, update, msg)
             return
@@ -1049,7 +1060,9 @@ class TelegramBridge:
             and wants_server_check(text)
             else None
         )
-        direct = addressed or handoff or replying_to or server_check
+        direct = (
+            addressed or handoff or replying_to or server_check or replying_to_bot
+        )
         agent = (
             addressed
             or handoff
