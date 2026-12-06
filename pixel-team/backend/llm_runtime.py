@@ -915,17 +915,21 @@ class TextRuntime:
                 "UPDATE team_reviews SET route=? WHERE task_id=?", (route, task_id)
             )
             next_turn = ("team_first", ROUTES[route][0])
-        elif stage == "team_first":
+        elif stage in ("team_first", "team_second"):
             saved_route = conn.execute(
                 "SELECT route FROM team_reviews WHERE task_id=?", (task_id,)
             ).fetchone()[0]
             participants = ROUTES[saved_route]
+            position = 1 if stage == "team_first" else 2
             next_turn = (
-                ("team_second", participants[1])
-                if len(participants) == 2
+                (
+                    ("team_second", "team_third")[position - 1],
+                    participants[position],
+                )
+                if len(participants) > position
                 else ("team_summary", "supervisor")
             )
-        elif stage == "team_second":
+        elif stage == "team_third":
             next_turn = ("team_summary", "supervisor")
         if next_turn:
             kind, agent = next_turn

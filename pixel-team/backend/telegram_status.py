@@ -9,6 +9,7 @@ STAGES = {
     "team_plan": "reja",
     "team_first": "yechim",
     "team_second": "tekshiruv",
+    "team_third": "qo‘shimcha tekshiruv",
     "team_summary": "xulosa",
 }
 JOB_STATUS = {
@@ -94,7 +95,7 @@ def task_progress(conn, task_id, task_status):
     jobs = conn.execute(
         f"SELECT a.name,j.source_kind,j.status,{STEP_SQL} AS step FROM jobs j "
         "JOIN agents a ON a.id=j.agent_id WHERE j.reference_id=? "
-        "AND j.source_kind IN ('task','team_plan','team_first','team_second','team_summary') "
+        "AND j.source_kind IN ('task','team_plan','team_first','team_second','team_third','team_summary') "
         "ORDER BY j.created_at",
         (task_id,),
     ).fetchall()

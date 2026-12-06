@@ -35,6 +35,7 @@ const stages: Record<string, string> = {
   team_plan: "Rejalash",
   team_first: "Yechim",
   team_second: "Tekshiruv",
+  team_third: "Qo‘shimcha tekshiruv",
   team_summary: "Yakuniy xulosa",
 };
 

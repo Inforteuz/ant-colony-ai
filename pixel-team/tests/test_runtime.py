@@ -592,6 +592,39 @@ def test_team_clarification_preserves_owner_request_and_bounds_handoffs(
         )
 
 
+def test_team_can_route_through_three_specialists(tmp_path, password_hash):
+    calls = []
+    outcomes = [
+        {"action": "handoff", "route": "developer_qa_security", "reply": "Uch rol."},
+        {"action": "proposal", "reply": "Developer taklifi."},
+        {"action": "proposal", "reply": "QA tekshiruvi."},
+        {"action": "proposal", "reply": "Security tekshiruvi."},
+        {"action": "proposal", "reply": "Yakuniy xulosa."},
+    ]
+
+    def handler(request):
+        calls.append(1)
+        result = response().json()
+        result["choices"][0]["message"]["content"] = json.dumps(
+            outcomes[len(calls) - 1]
+        )
+        return httpx.Response(200, json=result)
+
+    with running(tmp_path, password_hash, handler) as (client, _):
+        client.post(
+            "/api/tasks",
+            json={"project_id": "default", "title": "Login", "team_review": True},
+        )
+        data = wait_for(client, lambda s: s["tasks"][0]["status"] == "review")
+        assert [m["sender"] for m in data["messages"] if m["sender"] != "owner"] == [
+            "supervisor",
+            "developer",
+            "qa",
+            "security",
+            "supervisor",
+        ]
+
+
 def test_team_rejects_unlisted_handoff(tmp_path, password_hash, monkeypatch):
     monkeypatch.setattr("backend.llm_runtime.RETRY_DELAYS", (0, 0))
     def handler(_):
