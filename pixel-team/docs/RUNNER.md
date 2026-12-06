@@ -38,3 +38,15 @@ systemctl restart pixel-team.service
 Each action declares an absolute executable and fixed arguments. A registered source action may read reviewed text from stdin. Requests accept the action ID, an idempotency ID and optional source text. Keep executables and their configuration under administrator control. Use a separate service account and workspace per installation for independent partners.
 
 The service runs with a read-only system filesystem, a private network namespace and bounded resources. Its writable data lives under `/srv/pixel-team-runner`. Studio reaches it through a filesystem-protected Unix socket. One command runs at a time with a 45-second deadline. Interrupted runs stay in history with their status.
+
+## Agent-started checks on the GitHub repository
+
+Studio can run fixed, read-only checks for the owner's request, such as `QA, testlarni yurgiz`. Register the check in the manifest with `"auto": true` and `"in_repo": true`, and a role of `developer`, `qa`, `devops` or `security`. The runner has no network, so Studio downloads the project's default branch from GitHub (3 MB limit) and uploads it to `POST /projects/<id>/workspace`. The runner extracts regular files only (no links, no paths outside the workspace; 3000 files, 20 MB) into `projects/<id>/repo`, then runs the action there. The agent reads the exit code and the last 1500 characters of output as evidence, waits up to 55 seconds, and reports it. The same 45-second command limit and one-run-at-a-time rule apply. Only the first `auto` action of the asked role runs; an agent cannot choose arguments.
+
+Example action:
+
+```json
+"pytest": {"title": "Testlar", "role": "qa", "argv": ["/usr/bin/python3", "-m", "pytest", "-q", "-p", "no:cacheprovider"], "in_repo": true, "auto": true}
+```
+
+Repository code executes under the runner account. Use this only for repositories you trust, and install only the interpreters and test dependencies that check needs.

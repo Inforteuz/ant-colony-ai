@@ -199,3 +199,40 @@ class GitHub:
             )
         except (GitHubError, KeyError, ValueError):
             return "GitHub data could not be read for this turn."
+
+    async def archive(self, project, limit=3_000_000):
+        """Download the default branch as a tarball for the sandboxed runner."""
+        config = self.db.setting(f"github:{project}", {})
+        if not config.get("repository"):
+            return None
+        repo = validate_repository(config["repository"])
+        token = self.token(config.get("encrypted_token"))
+        try:
+            async with self.client(token) as client:
+                response = await client.get(f"/repos/{repo}/tarball")
+                if response.status_code not in {301, 302, 307}:
+                    raise GitHubError(response.status_code)
+                location = httpx.URL(response.headers["location"])
+            if location.scheme != "https" or location.host not in {
+                "codeload.github.com",
+                "api.github.com",
+            }:
+                raise GitHubError(502)
+            # The signed codeload URL carries its own authorization.
+            async with httpx.AsyncClient(
+                timeout=20,
+                follow_redirects=False,
+                trust_env=False,
+                transport=self.transport,
+            ) as plain:
+                async with plain.stream("GET", location) as stream:
+                    if stream.status_code != 200:
+                        raise GitHubError(stream.status_code)
+                    data = bytearray()
+                    async for chunk in stream.aiter_bytes():
+                        data.extend(chunk)
+                        if len(data) > limit:
+                            raise GitHubError(413)
+        except (httpx.HTTPError, KeyError):
+            raise GitHubError(502) from None
+        return bytes(data)

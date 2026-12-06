@@ -126,3 +126,72 @@ def test_owner_approval_runs_registered_pipeline_and_serves_sandboxed_preview(tm
             assert "Updated" in owner.get(url + "/preview").text
             assert run("rollback")["status"] == "done"
             assert "Staging ishlayapti" in owner.get(url + "/preview").text
+
+
+def make_tarball(entries):
+    import io
+    import tarfile
+
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        for name, content in entries.items():
+            info = tarfile.TarInfo(name)
+            if content is None:
+                info.type = tarfile.SYMTYPE
+                info.linkname = "/etc/passwd"
+                archive.addfile(info)
+                continue
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+    return output.getvalue()
+
+
+def check_manifest(script):
+    return {
+        "projects": {
+            "default": {
+                "name": "Checks",
+                "actions": {
+                    "pytest": {
+                        "title": "Testlar",
+                        "role": "qa",
+                        "argv": [sys.executable, "-I", script],
+                        "in_repo": True,
+                        "auto": True,
+                    }
+                },
+            }
+        }
+    }
+
+
+def test_repo_snapshot_is_extracted_safely_and_auto_check_reports_output(tmp_path):
+    import asyncio
+
+    from backend.runner import RunnerClient
+
+    script = tmp_path / "check.py"
+    script.write_text("import sys;print(open('README.md').read());sys.exit(3)")
+    runner = create_runner(check_manifest(str(script)), tmp_path / "state", timeout=5)
+    with TestClient(runner) as broker:
+
+        def forward(req):
+            response = broker.request(
+                req.method, req.url.path, content=req.content, headers=req.headers
+            )
+            return httpx.Response(response.status_code, content=response.content)
+
+        client = RunnerClient("", httpx.MockTransport(forward))
+        hostile = make_tarball({"repo-1/../../escape.txt": b"x"})
+        assert broker.post("/projects/default/workspace", content=hostile).status_code == 422
+        good = make_tarball(
+            {"repo-1/README.md": b"salom repo", "repo-1/link": None}
+        )
+        assert broker.post("/projects/default/workspace", content=good).json() == {
+            "files": 1
+        }
+        assert not (tmp_path / "state/projects/default/repo/link").exists()
+        assert not (tmp_path / "state/projects/escape.txt").exists()
+        result = asyncio.run(client.check("default", "qa", good))
+        assert "failed, exit 3" in result and "salom repo" in result
+        assert asyncio.run(client.check("default", "devops")) == ""

@@ -4,15 +4,18 @@ import asyncio
 import hashlib
 import json
 import os
+import io
 import shlex
+import shutil
 import signal
 import sqlite3
+import tarfile
 import time
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -21,13 +24,59 @@ from .runner import ACTION_ID, RunInput
 LOG_LIMIT = 12_000
 PREVIEW_LIMIT = 64_000
 PROJECT_ID = r"^[a-zA-Z0-9_-]{1,64}$"
+ARCHIVE_LIMIT = 3_000_000
+EXTRACTED_LIMIT = 20_000_000
+FILE_LIMIT = 2_000_000
+FILE_COUNT_LIMIT = 3000
 
 
 class Action(BaseModel):
     title: str = Field(min_length=1, max_length=80)
-    role: Literal["developer", "qa", "devops"]
+    role: Literal["developer", "qa", "devops", "security"]
     argv: list[str] = Field(min_length=1, max_length=16)
     accepts_source: bool = False
+    # Run inside the synchronized repository snapshot instead of the bare workspace.
+    in_repo: bool = False
+    # Agents may start this fixed, read-only action when the owner asks them to.
+    auto: bool = False
+
+
+def extract_snapshot(data, target):
+    """Unpack a GitHub tarball: regular files only, strictly inside target."""
+    files = total = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            for member in archive:
+                parts = [p for p in member.name.split("/")[1:] if p]
+                if not parts:
+                    continue
+                if member.name.startswith("/") or any(p in {".", ".."} for p in parts):
+                    raise ValueError("path")
+                if not (member.isdir() or member.isfile()):
+                    continue  # links and devices are never extracted
+                path = target.joinpath(*parts)
+                if not path.resolve().is_relative_to(target.resolve()):
+                    raise ValueError("path")
+                if member.isdir():
+                    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    continue
+                files += 1
+                total += member.size
+                if (
+                    files > FILE_COUNT_LIMIT
+                    or member.size > FILE_LIMIT
+                    or total > EXTRACTED_LIMIT
+                ):
+                    raise ValueError("limit")
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                content = archive.extractfile(member).read(FILE_LIMIT + 1)
+                if len(content) != member.size:
+                    raise ValueError("size")
+                path.write_bytes(content)
+                path.chmod(0o700 if member.mode & 0o100 else 0o600)
+    except (tarfile.TarError, OSError, EOFError) as error:
+        raise ValueError("archive") from error
+    return files
 
 
 class Project(BaseModel):
@@ -197,11 +246,33 @@ def create_runner(config, state_dir, *, timeout=45):
                     "role": action.role,
                     "title": action.title,
                     "accepts_source": action.accepts_source,
+                    "auto": action.auto,
                 }
                 for key, action in project.actions.items()
             ],
             "runs": [dict(row) for row in rows],
         }
+
+    @app.post("/projects/{project_id}/workspace")
+    async def sync_workspace(project_id: str, request: Request):
+        project_for(project_id)
+        if active and not active.done():
+            raise HTTPException(409, "Runner boshqa ishni bajaryapti")
+        data = await request.body()
+        if not data or len(data) > ARCHIVE_LIMIT:
+            raise HTTPException(422, "Repo arxivi hajmi noto‘g‘ri")
+        staging = workspaces[project_id] / "repo.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(mode=0o700)
+        try:
+            count = extract_snapshot(data, staging)
+        except ValueError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise HTTPException(422, "Repo arxivi xavfsiz emas yoki juda katta") from None
+        final = workspaces[project_id] / "repo"
+        shutil.rmtree(final, ignore_errors=True)
+        staging.rename(final)
+        return {"files": count}
 
     @app.post("/projects/{project_id}/runs", status_code=202)
     async def submit(project_id: str, payload: RunInput):
@@ -243,11 +314,20 @@ def create_runner(config, state_dir, *, timeout=45):
 
         async def execute():
             try:
+                directory = workspaces[project_id]
+                if action.in_repo:
+                    directory = directory / "repo"
+                    if not directory.is_dir():
+                        finish(
+                            run_id,
+                            "failed",
+                            None,
+                            "Repo nusxasi hali yuklanmagan. GitHub ulanishini tekshiring.",
+                        )
+                        return
                 finish(
                     run_id,
-                    *await run_command(
-                        action, workspaces[project_id], payload.source, timeout
-                    ),
+                    *await run_command(action, directory, payload.source, timeout),
                 )
             except asyncio.CancelledError:
                 finish(run_id, "interrupted", None, "Runner qayta ishga tushdi.")
