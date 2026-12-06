@@ -178,3 +178,13 @@ async def check_public_studio(client, url, owner_text):
 
 def wants_server_check(text):
     return SERVER_QUERY.search(key(text)) is not None
+
+
+ROLL_CALL = re.compile(
+    r"\bkim(?:lar)? (?:bor|bosh|shu yerda|ishlayapti|ishlayapti)\b"
+    r"|\bhamma(?:miz|ngiz)? (?:shu yerda|bormi|shu yerdami)\b|^(?:hey |salom )?jamoa$"
+)
+
+
+def is_roll_call(text):
+    return ROLL_CALL.search(key(text)) is not None

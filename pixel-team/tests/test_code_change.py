@@ -397,3 +397,39 @@ def test_reply_context_survives_when_another_bots_copy_arrives_first(tmp_path, m
         rows = conn.execute("SELECT payload FROM telegram_inbox").fetchall()
     assert len(rows) == 1
     assert json.loads(rows[0]["payload"])["reply_to_message"]["text"] == "Shu yerdaman"
+
+
+def test_who_is_here_gets_a_local_roster_reply_without_a_model_call(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    app = create_app(tmp_path)
+    bridge, db = app.state.telegram, app.state.db
+    bridge.accept_updates(
+        [
+            {
+                "update_id": 1,
+                "message": {
+                    "chat": {"id": -700, "type": "group"},
+                    "from": {"id": 123},
+                    "date": int(time.time()),
+                    "message_id": 5,
+                    "text": "Hey, kim bor?",
+                },
+            }
+        ]
+    )
+
+    async def run():
+        async with httpx.AsyncClient() as client:
+            with db.connect() as conn:
+                row = dict(conn.execute("SELECT * FROM telegram_inbox").fetchone())
+            await bridge.handle(client, row)
+
+    asyncio.run(run())
+    with db.connect() as conn:
+        text = conn.execute("SELECT text FROM telegram_outbox").fetchone()["text"]
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    assert "Jamoa holati" in text and "Developer" in text

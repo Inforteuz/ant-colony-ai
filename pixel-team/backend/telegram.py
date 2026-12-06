@@ -27,6 +27,7 @@ from .telegram_context import (
     check_public_studio,
     direct_role,
     is_role_call,
+    is_roll_call,
     remember,
     requested_peer,
     requested_role,
@@ -955,6 +956,32 @@ class TelegramBridge:
         command = text.split(None, 1)[0].casefold() if msg.get("text") and text else ""
         if command in {"/tasdiq", "/rad"}:
             await self.proposal_command(update, msg, command, text)
+            return
+        if (
+            msg.get("text")
+            and not addressed
+            and not handoff
+            and not replying_to
+            and len(text) <= 60
+            and is_roll_call(text)
+        ):
+            with self.db.connect() as conn:
+                online = [r for r in ROLES if r in self.online]
+                publish(
+                    conn,
+                    self.db,
+                    "supervisor",
+                    self.chat_id,
+                    source_id,
+                    ("Hammamiz shu yerdamiz." if len(online) == len(ROLES) else "Shu yerdagilar: " + ", ".join(online) + ".")
+                    + "\n\n"
+                    + team_status(conn, self.project),
+                    inbox_id=update["id"],
+                )
+                conn.execute(
+                    "UPDATE telegram_inbox SET status='done',payload='{}' WHERE id=?",
+                    (update["id"],),
+                )
             return
         if msg.get("text") and text.casefold() == "/status":
             with self.db.connect() as conn:

@@ -408,7 +408,7 @@ class TextRuntime:
             "Answer the latest owner message on its own topic. Use history only to resolve a reference. "
             "Chat, opinions and hypotheticals do not assign work. "
             "When an ambiguous request changes the recommended approach, ask one concrete question and say why. "
-            "You are one member of a five-role team in one group chat, and the owner expects teamwork. Never tell the owner to run commands or do work that a teammate role covers; hand it to that role, or say what the role will check. "
+            "You are one member of a five-role team in one group chat (Supervisor, Developer, QA, DevOps, Security are all present here unless paused), and the owner expects teamwork. Never say you do not know who is present; the whole team is here. Never tell the owner to run commands or do work that a teammate role covers; hand it to that role, or say what the role will check. "
             "Direct factual questions get a direct reply. Explain the key trade-off, without narrating internal reasoning. "
             f"Role guide: {SKILLS[job['agent_id']]} "
             f"Public URL: {facts['public_url']}. Environment: {facts['environment']}. "
