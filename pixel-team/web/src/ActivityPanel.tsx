@@ -23,6 +23,7 @@ export const stepLabels: Record<string, string> = {
   request: "Provayderga yuborildi",
   response: "Javob olindi",
   saved: "Javob saqlandi",
+  retry: "Vaqtinchalik xato, qayta uriniladi",
   failed: "So‘rov yakunlanmadi",
   clarification: "Egadan aniqlik so‘raldi",
   handoff: "Keyingi agentga topshirildi",

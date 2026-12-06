@@ -40,6 +40,10 @@ DIRECT_ROLE = re.compile(r"^" + ROLE + r"\s*[,!:—–]\s*", re.IGNORECASE)
 PEER_REQUEST = re.compile(
     r"\b" + ROLE + r" ham(?: \w+){0,8} (?:aytsin|yozsin|tekshirsin|korib chiqsin|fikr bersin)\b"
 )
+SERVER_QUERY = re.compile(
+    r"\b(?:ram|operativ|xotira\w*|cpu|protsessor\w*|disk\w*|server\w* (?:holat\w*|yuklam\w*|resurs\w*))\b"
+    r"|\bserver\w* (?:\w+ )?(?:tekshir\w*|kor\w*|ko[‘'’`]r\w*)\b"
+)
 FOLLOWUP = re.compile(
     r"\b(?:webdan|vebdan|studiodan|saytdan) (?:kor\w*|tekshir\w*|top\w*)\b"
     r"|\b(?:tekshiruv\w*|natija\w*|vazifa\w*|ish) (?:bajar\w*|bit\w*|chiq\w*|tayyor\w*)\b"
@@ -170,3 +174,7 @@ async def check_public_studio(client, url, owner_text):
         return f"{hostname} HTTPS tekshiruviga server tarmog‘idan javob kelmadi."
     state = "ishlayapti" if ready else "tayyorlik tekshiruvi o‘tmadi"
     return f"{hostname} · HTTP {status}, {state}. So‘rov Studio ishlayotgan server tarmog‘idan yuborildi."
+
+
+def wants_server_check(text):
+    return SERVER_QUERY.search(key(text)) is not None

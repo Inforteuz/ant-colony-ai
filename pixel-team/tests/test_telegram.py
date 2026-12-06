@@ -931,3 +931,71 @@ def test_owner_can_invite_a_colleague_in_plain_words():
     assert requested_peer("Developer ham buni tekshirsin") == "developer"
     assert requested_peer("DevOps, QA ham bu haqda fikr bersin") == "qa"
     assert requested_peer("Salom, qalaysizlar") is None
+
+
+def test_server_resource_question_goes_to_devops_with_live_numbers(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    monkeypatch.setenv("TELEGRAM_QUIET_HOURS", "0")
+    monkeypatch.setenv("PIXEL_TASK_HOST_CHECKS", "1")
+    seen = []
+
+    async def sampler():
+        return {
+            "ram_total_gib": 8.0,
+            "ram_available_gib": 5.5,
+            "disk_total_gib": 80.0,
+            "disk_available_gib": 40.0,
+            "cpu_idle_pct": 90.0,
+            "cpu_sample_seconds": 1,
+            "vcpus": 4,
+        }
+
+    def model_api(request):
+        seen.append(json.loads(request.content)["messages"])
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "RAM 2.5 GiB band."}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            },
+        )
+
+    app = create_app(tmp_path, llm_transport=httpx.MockTransport(model_api))
+    bridge, db, runtime = app.state.telegram, app.state.db, app.state.runtime
+    runtime.host_sampler = sampler
+    db.save_setting(
+        "provider",
+        {"encrypted_key": runtime.cipher.encrypt(b"test").decode(), "model": "mock"},
+    )
+    bridge.accept_updates(
+        [
+            {
+                "update_id": 1,
+                "message": {
+                    "chat": {"id": -700, "type": "group"},
+                    "from": {"id": 123},
+                    "date": int(time.time()),
+                    "message_id": 5,
+                    "text": "Serverimni tekshirib beringlar RAM qancha band hozir?",
+                },
+            }
+        ]
+    )
+
+    async def run():
+        async with httpx.AsyncClient() as client:
+            with db.connect() as conn:
+                update = dict(
+                    conn.execute("SELECT * FROM telegram_inbox LIMIT 1").fetchone()
+                )
+            await bridge.handle(client, update)
+        await runtime.execute(runtime.next_job())
+
+    asyncio.run(run())
+    with db.connect() as conn:
+        job = conn.execute("SELECT agent_id FROM jobs").fetchone()
+    assert job["agent_id"] == "devops"
+    assert "RAM used 2.50 of 8.00 GiB" in json.dumps(seen[0])

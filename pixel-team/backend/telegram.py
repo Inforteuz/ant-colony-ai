@@ -30,6 +30,7 @@ from .telegram_context import (
     requested_peer,
     requested_role,
     resolve_followup,
+    wants_server_check,
 )
 from .telegram_markdown import neutralize_mentions, telegram_html, telegram_text
 from .telegram_status import next_progress, task_progress, team_status
@@ -958,10 +959,19 @@ class TelegramBridge:
             "/pause",
             "/stop",
         }
-        direct = addressed or handoff or replying_to
+        server_check = (
+            "devops"
+            if msg.get("text")
+            and not explicit_task
+            and not (addressed or handoff)
+            and wants_server_check(text)
+            else None
+        )
+        direct = addressed or handoff or replying_to or server_check
         agent = (
             addressed
             or handoff
+            or server_check
             or (replying_to if not explicit_task else None)
             or "supervisor"
         )

@@ -166,7 +166,10 @@ def test_paid_calls_switch_stops_new_work(tmp_path, password_hash):
         assert calls == []
 
 
-def test_provider_failure_is_not_retried_or_leaked(tmp_path, password_hash):
+def test_transient_failure_is_retried_then_stops_without_leaking(
+    tmp_path, password_hash, monkeypatch
+):
+    monkeypatch.setattr("backend.llm_runtime.RETRY_DELAYS", (0, 0))
     calls = []
 
     def handler(request):
@@ -179,9 +182,46 @@ def test_provider_failure_is_not_retried_or_leaked(tmp_path, password_hash):
             client, lambda s: any(j["status"] == "failed" for j in s["jobs"])
         )
         time.sleep(0.45)
-        assert len(calls) == 1
+        assert len(calls) == 3
         assert "private-upstream-body-do-not-leak" not in json.dumps(data)
         assert data["jobs"][0]["error_code"] == "http_429"
+
+
+def test_transient_failure_recovers_on_retry(tmp_path, password_hash, monkeypatch):
+    monkeypatch.setattr("backend.llm_runtime.RETRY_DELAYS", (0, 0))
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(503, json={})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Tayyor."}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    with running(tmp_path, password_hash, handler) as (client, app):
+        client.post("/api/messages", json={"project_id": "default", "text": "Hello"})
+        data = wait_for(client, lambda s: any(j["status"] == "done" for j in s["jobs"]))
+        assert len(calls) == 2
+        assert data["jobs"][0]["status"] == "done"
+
+
+def test_permanent_provider_error_is_not_retried(tmp_path, password_hash):
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(401, json={})
+
+    with running(tmp_path, password_hash, handler) as (client, app):
+        client.post("/api/messages", json={"project_id": "default", "text": "Hello"})
+        wait_for(client, lambda s: any(j["status"] == "failed" for j in s["jobs"]))
+        time.sleep(0.45)
+        assert len(calls) == 1
 
 
 def test_common_reasoning_wrappers_are_not_saved_as_chat():
@@ -552,7 +592,8 @@ def test_team_clarification_preserves_owner_request_and_bounds_handoffs(
         )
 
 
-def test_team_rejects_unlisted_handoff(tmp_path, password_hash):
+def test_team_rejects_unlisted_handoff(tmp_path, password_hash, monkeypatch):
+    monkeypatch.setattr("backend.llm_runtime.RETRY_DELAYS", (0, 0))
     def handler(_):
         body = response().json()
         body["choices"][0]["message"]["content"] = json.dumps(

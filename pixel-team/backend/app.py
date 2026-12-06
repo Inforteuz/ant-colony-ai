@@ -152,6 +152,7 @@ def create_app(
         llm_transport,
         runner=runner,
         github=github,
+        host_sampler=sample_host if host_checks else None,
         deployment={
             "environment": os.getenv("APP_ENV", "development"),
             "public_url": settings.public_url,
