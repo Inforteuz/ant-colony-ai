@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
+from . import code_change
 from .github import GitHub, GitHubError
 from .host_check import sample_host
 from .llm_runtime import TextRuntime
@@ -269,6 +270,62 @@ def create_app(
             raise HTTPException(
                 502, f"GitHub holatini o‘qib bo‘lmadi (HTTP {error.status})"
             ) from None
+
+    @app.get("/api/projects/{project_id}/proposals")
+    async def list_proposals(project_id: str):
+        project_exists(project_id)
+        with db.connect() as conn:
+            return code_change.listing(conn, project_id)
+
+    @app.post("/api/proposals/{proposal_id}/reject")
+    async def reject_proposal(proposal_id: str):
+        with db.connect() as conn:
+            changed = conn.execute(
+                "UPDATE code_proposals SET status='rejected' WHERE id=? AND status='proposed'",
+                (proposal_id,),
+            ).rowcount
+        if not changed:
+            raise HTTPException(409, "Taklif allaqachon ko‘rib chiqilgan yoki topilmadi")
+        return {"status": "rejected"}
+
+    @app.post("/api/proposals/{proposal_id}/approve")
+    async def approve_proposal(proposal_id: str):
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM code_proposals WHERE id=?", (proposal_id,)
+            ).fetchone()
+            if not row or row["status"] != "proposed":
+                raise HTTPException(
+                    409, "Taklif allaqachon ko‘rib chiqilgan yoki topilmadi"
+                )
+            conn.execute(
+                "UPDATE code_proposals SET status='publishing' WHERE id=?",
+                (proposal_id,),
+            )
+        try:
+            url = await code_change.publish_pull_request(
+                github, row["project_id"], dict(row)
+            )
+        except (GitHubError, ValueError) as error:
+            detail = (
+                str(error)
+                if isinstance(error, ValueError)
+                else f"GitHub rad etdi (HTTP {error.status}). Token yozish huquqini tekshiring."
+            )
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE code_proposals SET status='proposed',error=? WHERE id=?",
+                    (detail, proposal_id),
+                )
+            raise HTTPException(422, detail) from None
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE code_proposals SET status='opened',pr_url=?,error=NULL WHERE id=?",
+                (url, proposal_id),
+            )
+            db.event(conn, "pull_request", "Pull request ochildi.", row["project_id"])
+        return {"status": "opened", "pr_url": url}
 
     @app.post("/api/projects/{project_id}/runner/runs", status_code=202)
     async def runner_submit(project_id: str, payload: RunInput):

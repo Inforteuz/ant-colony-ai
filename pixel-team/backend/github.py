@@ -77,6 +77,15 @@ class GitHub:
         except (httpx.HTTPError, ValueError):
             raise GitHubError(502) from None
 
+    async def write(self, client, method, path, payload):
+        try:
+            response = await client.request(method, path, json=payload)
+            if not response.is_success:
+                raise GitHubError(response.status_code)
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            raise GitHubError(502) from None
+
     async def configure(self, project, name, token):
         repo = validate_repository(name)
         old = self.db.setting(f"github:{project}", {})
@@ -154,7 +163,7 @@ class GitHub:
         self.cache[project] = (time.monotonic(), config, snapshot)
         return snapshot
 
-    async def file(self, project, path):
+    async def file(self, project, path, limit=5000):
         parts = path.split("/")
         if any(
             part in {"", ".", "..", ".git"} or part.startswith(".env") for part in parts
@@ -178,7 +187,7 @@ class GitHub:
             or result.get("encoding") != "base64"
         ):
             raise ValueError("Kichik matn faylini tanlang")
-        return base64.b64decode(result["content"]).decode("utf-8")[:5000]
+        return base64.b64decode(result["content"]).decode("utf-8")[:limit]
 
     async def evidence(self, project, text):
         if not WANTS_GITHUB.search(text):

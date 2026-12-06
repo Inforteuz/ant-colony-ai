@@ -149,7 +149,17 @@ Connect one repository per project in Studio **Settings → GitHub**. Public
 repositories work with the token field empty. A valid scoped token for a
 private repository is stored encrypted. Ask an agent about GitHub commits,
 open PRs or CI. To read an individual file, use a request like
-`@developer GitHub fayl: README.md`. GitHub integration uses read-only requests.
+`@developer GitHub fayl: README.md`. GitHub reads are read-only.
+
+**Pull requests from Developer.** Ask `@developer README.md ga ... qo‘shib PR och`.
+Developer replies with complete file blocks (at most 5 files, 16,000 characters each; never
+`.github/`, `.env` or paths outside the repository). Studio saves the reply as a
+proposal under Runner → Kod takliflari. Nothing leaves Studio until the owner
+approves it. Approval creates a `pixel-team/<id>` branch from the default
+branch, commits the files and opens a **draft** pull request. Studio never writes to
+the default branch and never merges. The stored GitHub token needs Contents and
+Pull requests write access for that repository; without it approval fails and the
+proposal stays pending. PR turns allow 2,500 output tokens.
 
 For pinning, give only the Supervisor bot the Telegram **Pin messages** right.
 The owner replies to a message with `/pin`. Agent formatting is rendered in

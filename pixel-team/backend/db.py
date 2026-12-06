@@ -240,6 +240,24 @@ class Database:
                 PRAGMA user_version=11;
                 COMMIT;
                 """)
+            if version < 12:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE code_proposals (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id),
+                    agent_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    files TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    pr_url TEXT,
+                    error TEXT,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX code_proposals_project ON code_proposals(project_id,created_at);
+                PRAGMA user_version=12;
+                COMMIT;
+                """)
         path.chmod(0o600)
 
     @contextmanager

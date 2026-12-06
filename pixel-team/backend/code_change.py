@@ -1,0 +1,155 @@
+"""Owner-approved code proposals: parse, validate, store and publish as a pull request."""
+
+import base64
+import json
+import re
+import time
+from urllib.parse import quote
+
+from .github import GitHubError, validate_repository
+
+PR_REQUEST = re.compile(
+    r"\b(?:pr|pull request\w*)\b.{0,60}\b(?:och\w*|tayyorla\w*|yarat\w*|yoz\w*|open|create)\b"
+    r"|\b(?:och\w*|tayyorla\w*|yarat\w*|open|create)\b.{0,60}\b(?:pr|pull request\w*)\b",
+    re.IGNORECASE,
+)
+PATH_TOKEN = re.compile(r"(?<![\w./-])((?:[\w-]+/)*[\w-]+\.[A-Za-z0-9]{1,6})(?![\w/-])")
+BLOCK = re.compile(r"<<<FILE ([^\n>]{1,200})>>>\r?\n(.*?)\r?\n?<<<END>>>", re.DOTALL)
+MAX_FILES = 5
+MAX_FILE_CHARS = 16_000
+PR_OUTPUT_TOKENS = 2500
+FORMAT_RULES = (
+    "The owner asked you to prepare a pull request. Reply with one short summary line (the PR title), "
+    "then each changed or new file as a complete block, exactly:\n"
+    "<<<FILE relative/path.ext>>>\nfull new file content\n<<<END>>>\n"
+    f"At most {MAX_FILES} files, each under {MAX_FILE_CHARS} characters, complete file content, no diff syntax. "
+    "Change only what the request needs. Never touch .github/, secrets or .env files. "
+    "A human reviews and approves before anything is published."
+)
+
+
+def safe_path(path):
+    path = path.strip()
+    parts = path.split("/")
+    if (
+        not path
+        or len(path) > 200
+        or "\\" in path
+        or path.startswith("/")
+        or any(p in {"", ".", ".."} or p.startswith(".git") for p in parts)
+        or any(p.startswith(".env") for p in parts)
+        or not re.fullmatch(r"[\w./-]+", path)
+    ):
+        raise ValueError("path")
+    return path
+
+
+def parse_proposal(text):
+    """Return (summary, files) or None when the reply has no file blocks."""
+    matches = list(BLOCK.finditer(text))
+    if not matches:
+        return None
+    if len(matches) > MAX_FILES:
+        raise ValueError("count")
+    files, seen = [], set()
+    for match in matches:
+        path = safe_path(match[1])
+        if path in seen or len(match[2]) > MAX_FILE_CHARS or not match[2].strip():
+            raise ValueError("file")
+        seen.add(path)
+        files.append((path, match[2] if match[2].endswith("\n") else match[2] + "\n"))
+    summary = " ".join(BLOCK.sub("", text).split())[:200]
+    return summary or "Kod o‘zgarishi", files
+
+
+def requested_paths(text):
+    found = []
+    for match in PATH_TOKEN.finditer(text):
+        try:
+            path = safe_path(match[1])
+        except ValueError:
+            continue
+        if path not in found:
+            found.append(path)
+    return found[:MAX_FILES]
+
+
+def save(conn, db, project_id, agent_id, summary, files):
+    proposal_id = db.id()
+    conn.execute(
+        "INSERT INTO code_proposals(id,project_id,agent_id,title,files,status,created_at) "
+        "VALUES (?,?,?,?,?,'proposed',?)",
+        (
+            proposal_id,
+            project_id,
+            agent_id,
+            summary,
+            json.dumps(files, ensure_ascii=False),
+            time.time(),
+        ),
+    )
+    db.event(conn, "code_proposal", f"Kod taklifi: {summary[:80]}", project_id)
+    return proposal_id
+
+
+def listing(conn, project_id):
+    return [
+        {**dict(row), "files": [f[0] for f in json.loads(row["files"])]}
+        for row in conn.execute(
+            "SELECT id,agent_id,title,files,status,pr_url,error,created_at FROM code_proposals "
+            "WHERE project_id=? ORDER BY created_at DESC LIMIT 20",
+            (project_id,),
+        )
+    ]
+
+
+async def publish_pull_request(github, project_id, proposal):
+    """Create a branch from the default branch, commit the files, open a PR. Never merges."""
+    config = github.db.setting(f"github:{project_id}", {})
+    if not config.get("repository"):
+        raise ValueError("GitHub repozitoriysi ulanmagan")
+    if not config.get("encrypted_token"):
+        raise ValueError("Yozish huquqli GitHub token kerak (Sozlamalar → GitHub)")
+    repo = validate_repository(config["repository"])
+    prefix = f"/repos/{repo}"
+    branch = f"pixel-team/{proposal['id'][:8]}"
+    async with github.client(github.token(config["encrypted_token"])) as client:
+        meta = await github.read(client, prefix)
+        default = meta["default_branch"]
+        base = await github.read(client, f"{prefix}/git/ref/heads/{quote(default)}")
+        await github.write(
+            client,
+            "POST",
+            f"{prefix}/git/refs",
+            {"ref": f"refs/heads/{branch}", "sha": base["object"]["sha"]},
+        )
+        for path, content in json.loads(proposal["files"]):
+            uri = f"{prefix}/contents/{quote(path, safe='/')}"
+            payload = {
+                "message": f"{proposal['title'][:60]}: {path}",
+                "content": base64.b64encode(content.encode()).decode(),
+                "branch": branch,
+            }
+            try:
+                existing = await github.read(
+                    client, f"{uri}?ref={quote(branch, safe='')}"
+                )
+                payload["sha"] = existing["sha"]
+            except GitHubError as error:
+                if error.status != 404:
+                    raise
+            await github.write(client, "PUT", uri, payload)
+        pull = await github.write(
+            client,
+            "POST",
+            f"{prefix}/pulls",
+            {
+                "title": proposal["title"][:100],
+                "head": branch,
+                "base": default,
+                "body": "Pixel Team agenti tayyorlagan taklif. Egasi Studio'da tasdiqlagan; "
+                "merge qilishdan oldin kodni ko‘rib chiqing.",
+                "draft": True,
+            },
+        )
+    return pull["html_url"]

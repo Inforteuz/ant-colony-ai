@@ -41,6 +41,7 @@ import ActivityPanel, {
   stepLabels,
   timestamp as now,
 } from "./ActivityPanel";
+import ProposalsPanel from "./ProposalsPanel";
 import RunnerPanel from "./RunnerPanel";
 import GitHubSettings from "./GitHubSettings";
 import { api, setCsrf } from "./api";
@@ -1084,6 +1085,9 @@ export default function App() {
                     </section>
                     <ActivityPanel key={project} data={data} />
                   </>
+                )}
+                {view === "runner" && (
+                  <ProposalsPanel key={`p-${project}`} project={project} />
                 )}
                 {view === "runner" && (
                   <RunnerPanel
