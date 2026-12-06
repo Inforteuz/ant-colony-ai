@@ -773,14 +773,25 @@ class TextRuntime:
                 and job["agent_id"] == "developer"
                 and code_change.PR_REQUEST.search(messages[-1]["content"])
             )
+            pr_blocked = ""
             if pr_mode:
+                config = self.db.setting(f"github:{job['project_id']}", {})
+                if not config.get("repository"):
+                    pr_blocked = "no GitHub repository is connected to this project"
                 for path in code_change.requested_paths(messages[-1]["content"]):
+                    if pr_blocked:
+                        break
                     try:
                         source = await self.github.file(
                             job["project_id"], path, code_change.MAX_FILE_CHARS
                         )
-                    except (GitHubError, ValueError):
+                    except GitHubError as error:
                         source = None
+                        if error.status != 404:
+                            pr_blocked = f"{path} could not be read from GitHub"
+                    except ValueError:
+                        source = None
+                        pr_blocked = f"{path} is too large to replace safely"
                     if source:
                         messages.insert(
                             -1,
@@ -790,7 +801,16 @@ class TextRuntime:
                             },
                         )
                 messages.insert(
-                    -1, {"role": "user", "content": code_change.FORMAT_RULES}
+                    -1,
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Do NOT produce file blocks: {pr_blocked}. In one or two sentences "
+                            "tell the owner what must be fixed first (for example connect GitHub in Studio)."
+                            if pr_blocked
+                            else code_change.FORMAT_RULES
+                        ),
+                    },
                 )
             if (
                 self.host_sampler
@@ -875,7 +895,11 @@ class TextRuntime:
                 )
                 return
             text = clean_response_text(text)
-            if pr_mode:
+            if pr_mode and pr_blocked:
+                text = code_change.BLOCK.sub("", text).strip() or (
+                    "PR tayyorlay olmayman: " + pr_blocked + "."
+                )
+            elif pr_mode:
                 if interrupted:
                     self.fail(job, "output_limit", usage_id)
                     return

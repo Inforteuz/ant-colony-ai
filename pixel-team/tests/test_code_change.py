@@ -302,3 +302,40 @@ def test_reply_to_another_bots_message_is_routed_by_its_quoted_words(tmp_path, m
     }
     assert bridge.replied_agent(reply) == "devops"
     assert bridge.replied_agent({"reply_to_message": {"message_id": 5, "text": "Boshqa matn"}}) is None
+
+
+def test_pull_request_turn_is_blocked_when_repository_is_not_connected(tmp_path):
+    import time
+
+    seen = []
+
+    def model(request):
+        seen.append(json.loads(request.content))
+        text = "Tayyor.\n<<<FILE README.md>>>\nO'ylab topilgan\n<<<END>>>"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 9},
+            },
+        )
+
+    app = create_app(tmp_path, hash_password(PASSWORD), llm_transport=httpx.MockTransport(model))
+    key = Fernet((tmp_path / "provider.key").read_bytes())
+    app.state.db.save_setting(
+        "provider", {"encrypted_key": key.encrypt(b"k").decode(), "model": "m"}
+    )
+    with TestClient(app, base_url="http://127.0.0.1:8090") as client:
+        client.headers["X-CSRF-Token"] = client.post(
+            "/api/auth/login", json={"password": PASSWORD}
+        ).json()["csrf_token"]
+        client.post(
+            "/api/messages",
+            json={"project_id": "default", "text": "@developer README.md ni o'zgartirib PR och"},
+        )
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and not seen:
+            time.sleep(0.05)
+        time.sleep(0.4)
+        assert client.get("/api/projects/default/proposals").json() == []
+    assert "Do NOT produce file blocks" in json.dumps(seen[0])
