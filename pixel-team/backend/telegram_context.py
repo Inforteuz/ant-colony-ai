@@ -38,7 +38,7 @@ ROLE_CALL = re.compile(
 BARE_CALL = re.compile(rf"(?:qani|{CALL_WORDS})?")
 DIRECT_ROLE = re.compile(r"^" + ROLE + r"\s*[,!:—–]\s*", re.IGNORECASE)
 PEER_REQUEST = re.compile(
-    r"\b" + ROLE + r" ham(?: \w+){0,8} (?:aytsin|yozsin|tekshirsin|korib chiqsin|fikr bersin)\b"
+    r"\b" + ROLE + r" ham(?: \w+){0,8} \w{2,}(?:sin|sinlar|salar)\b"
 )
 SERVER_QUERY = re.compile(
     r"\b(?:ram|operativ|xotira\w*|cpu|protsessor\w*|disk\w*|server\w* (?:holat\w*|yuklam\w*|resurs\w*))\b"
