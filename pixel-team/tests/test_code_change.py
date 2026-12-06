@@ -372,3 +372,28 @@ def test_file_requests_count_as_proposals_and_empty_repo_gets_first_commit(tmp_p
         proposal = code_change.save(conn, db, "default", "developer", "README", [("README.md", "# x\n")])
     url = asyncio.run(code_change.approve(db, app.state.runtime.github, proposal))
     assert "github.com/o/r" in url and ("PUT", "/repos/o/r/contents/README.md") in calls
+
+
+def test_reply_context_survives_when_another_bots_copy_arrives_first(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_ID", "-700")
+    monkeypatch.setenv("OWNER_TELEGRAM_USER_ID", "123")
+    app = create_app(tmp_path)
+    bridge, db = app.state.telegram, app.state.db
+    base = {
+        "chat": {"id": -700, "type": "supergroup"},
+        "from": {"id": 123},
+        "date": int(time.time()),
+        "message_id": 9,
+        "text": "Kimlar bo'sh",
+    }
+    quoted = {"message_id": 4, "from": {"id": 1, "is_bot": True}, "text": "Shu yerdaman"}
+    bridge.accept_updates([{"update_id": 1, "message": base}], "qa")
+    bridge.accept_updates(
+        [{"update_id": 2, "message": {**base, "reply_to_message": quoted}}], "supervisor"
+    )
+    with db.connect() as conn:
+        rows = conn.execute("SELECT payload FROM telegram_inbox").fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0]["payload"])["reply_to_message"]["text"] == "Shu yerdaman"

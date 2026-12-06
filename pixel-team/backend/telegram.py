@@ -184,6 +184,7 @@ class TelegramBridge:
         self.usernames = {}
         self.supervisor_username = ""
         self.role_poll_since = None
+        self.settle = float(os.getenv("TELEGRAM_SETTLE_SECONDS", "2"))
 
     @staticmethod
     def integer(name):
@@ -329,6 +330,22 @@ class TelegramBridge:
                 ).fetchone()
                 if same_turn:
                     inbox_id = same_turn["inbox_id"]
+                    # Only the bot that wrote the quoted message sees it. Keep that copy's reply
+                    # information on the single shared inbox row.
+                    if msg.get("reply_to_message"):
+                        stored = conn.execute(
+                            "SELECT payload FROM telegram_inbox WHERE id=? AND status='queued'",
+                            (inbox_id,),
+                        ).fetchone()
+                        if stored:
+                            kept = json.loads(stored["payload"])
+                            quoted = kept.get("reply_to_message") or {}
+                            if not (quoted.get("from") or quoted.get("text")):
+                                kept["reply_to_message"] = msg["reply_to_message"]
+                                conn.execute(
+                                    "UPDATE telegram_inbox SET payload=? WHERE id=?",
+                                    (json.dumps(kept), inbox_id),
+                                )
                 else:
                     queued = conn.execute(
                         "INSERT OR IGNORE INTO telegram_inbox(bot_id,update_id,payload,status,created_at,chat_id,message_id) "
@@ -426,9 +443,11 @@ class TelegramBridge:
         # Table and state parameters come solely from process().
         with self.db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # Give every bot's copy of a group message time to arrive before handling it.
+            settled = time.time() - (self.settle if table == "telegram_inbox" else 0)
             row = conn.execute(
-                f"SELECT * FROM {table} WHERE status=? ORDER BY created_at LIMIT 1",
-                (queued,),
+                f"SELECT * FROM {table} WHERE status=? AND created_at<=? ORDER BY created_at LIMIT 1",
+                (queued, settled),
             ).fetchone()
             if row:
                 conn.execute(
