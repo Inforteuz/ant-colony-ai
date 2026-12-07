@@ -1105,7 +1105,7 @@ class TextRuntime:
         elif not self.coder.admit(self.db):
             reason = "Bugungi kod vazifalari limiti tugadi."
 
-        async def report(text, final=True):
+        async def report(text):
             with self.db.connect() as conn:
                 reply_id = self.db.id()
                 conn.execute(
@@ -1120,16 +1120,15 @@ class TextRuntime:
                         route["chat_id"],
                         route["message_id"],
                         text[:3500],
-                        inbox_id=route["inbox_id"] if not final else None,
+                        inbox_id=route["inbox_id"],
                     )
 
         async def work():
             if reason:
-                await report(reason, final=False)
+                await report(reason)
                 return
             await report(
-                "Ishga kirishdim: repo’ni olaman, o‘zgartiraman va tekshiraman. Bir necha daqiqa.",
-                final=False,
+                "Ishga kirishdim: repo’ni olaman, o‘zgartiraman va tekshiraman. Bir necha daqiqa."
             )
             key = self.cipher.decrypt(provider["encrypted_key"].encode()).decode()
             await self.coder.run(

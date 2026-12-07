@@ -74,3 +74,46 @@ def test_task_runs_and_only_safe_changed_files_become_a_pending_proposal(
     assert "Tuzatdim." in replies[-1] and "leak" not in json.dumps(proposals)
     assert ".env" in replies[-1]  # reported as not included
     assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_every_agent_report_keeps_the_inbox_link_for_correct_reply_quoting(tmp_path):
+    import asyncio
+
+    app = create_app(tmp_path, hash_password(PASSWORD))
+    db, runtime = app.state.db, app.state.runtime
+
+    class Done:
+        configured = True
+        running = set()
+
+        def admit(self, db):
+            return True
+
+        async def run(self, db, github, project, prompt, key, report):
+            await report("Hisobot")
+
+    runtime.coder = Done()
+    key = Fernet((tmp_path / "provider.key").read_bytes())
+    db.save_setting("provider", {"encrypted_key": key.encrypt(b"k").decode(), "model": "m"})
+    with db.connect() as conn:
+        conn.execute("INSERT INTO messages VALUES ('m1','default','owner','/kod ish',1)")
+        conn.execute(
+            "INSERT INTO telegram_inbox(bot_id,update_id,payload,status,created_at,chat_id,message_id) "
+            "VALUES ('1',1,'{}','done',1,-700,5)"
+        )
+        runtime.queue(conn, "default", "developer", "message", "m1", allow_unconfigured=True)
+        job = dict(conn.execute("SELECT * FROM jobs").fetchone())
+        conn.execute("INSERT INTO telegram_routes VALUES (?,?,?,NULL,NULL)", (job["id"], -700, 5))
+        conn.execute("INSERT INTO telegram_job_sources VALUES (?,1)", (job["id"],))
+
+    async def run():
+        assert runtime.start_coder(job)
+        await asyncio.gather(*list(runtime.coder.running))
+
+    asyncio.run(run())
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT o.text,d.inbox_id FROM telegram_outbox o "
+            "LEFT JOIN telegram_delivery_context d ON d.outbox_id=o.id"
+        ).fetchall()
+    assert len(rows) == 2 and all(row["inbox_id"] == 1 for row in rows)
