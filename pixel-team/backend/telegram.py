@@ -1098,6 +1098,8 @@ class TelegramBridge:
             "/pause",
             "/stop",
         }
+        if msg.get("text") and text.casefold().startswith("/kod "):
+            addressed = addressed or "developer"
         server_check = (
             "devops"
             if msg.get("text")

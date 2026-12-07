@@ -1,0 +1,26 @@
+[Unit]
+Description=Pixel Team sandboxed coding agent worker
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+# Starting containers needs Docker access, which is root-equivalent. The service
+# accepts only a task, a repository snapshot and a key, never Docker arguments.
+User=root
+Group=pixelteam
+WorkingDirectory=/opt/pixel-team/current
+Environment=PIXEL_AGENT_STATE=/srv/pixel-agent/work
+Environment=PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=pixel-agent
+RuntimeDirectoryMode=0750
+ExecStart=/opt/pixel-team/venv/bin/python -m uvicorn agent.worker:production --factory --uds /run/pixel-agent/agent.sock --workers 1 --no-access-log
+Restart=on-failure
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+InaccessiblePaths=/etc/pixel-team.env /srv/pixel-team/data /www
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

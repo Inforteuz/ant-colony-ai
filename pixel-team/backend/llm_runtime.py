@@ -138,6 +138,7 @@ class TextRuntime:
         runner=None,
         github=None,
         host_sampler=None,
+        coder=None,
     ):
         self.db, self.cipher = db, cipher
         self.providers = Providers(db, cipher, transport)
@@ -145,6 +146,7 @@ class TextRuntime:
         self.runner = runner
         self.github = github
         self.host_sampler = host_sampler
+        self.coder = coder
         self.typing = None
         self.telegram = None
         self.worker = None
@@ -774,6 +776,14 @@ class TextRuntime:
                 )
                 if evidence:
                     messages.insert(-1, {"role": "user", "content": evidence})
+            if (
+                self.coder
+                and self.coder.configured
+                and stage in {"message", "task"}
+                and job["agent_id"] == "developer"
+                and self.start_coder(job)
+            ):
+                return
             pr_mode = bool(
                 self.github
                 and stage in {"message", "task"}
@@ -1066,6 +1076,81 @@ class TextRuntime:
             if typing_task:
                 typing_task.cancel()
                 await asyncio.gather(typing_task, return_exceptions=True)
+
+    def start_coder(self, job):
+        """Hand a code task to the sandboxed agent without blocking other replies."""
+        with self.db.connect() as conn:
+            table, column = (
+                ("messages", "text") if job["source_kind"] == "message" else ("tasks", "title")
+            )
+            row = conn.execute(
+                f"SELECT {column} AS text FROM {table} WHERE id=?", (job["reference_id"],)
+            ).fetchone()
+            route = conn.execute(
+                "SELECT r.chat_id,r.message_id,s.inbox_id FROM telegram_routes r "
+                "LEFT JOIN telegram_job_sources s USING(job_id) WHERE r.job_id=?",
+                (job["id"],),
+            ).fetchone()
+        prompt = re.sub(r"^@\w+\s*", "", row["text"]).strip() if row else ""
+        if not (prompt.startswith("/kod") or code_change.wants_pull_request(prompt)):
+            return False
+        provider = self.providers.configuration(self.provider_for("developer"))
+        if not provider.get("encrypted_key"):
+            return False
+        reason = ""
+        if not self.limits()["paid_calls_enabled"]:
+            reason = "Pulli AI chaqiruvlari o‘chirilgan."
+        elif self.coder.running:
+            reason = "Agent boshqa vazifa ustida ishlayapti, tugagach qayta yuboring."
+        elif not self.coder.admit(self.db):
+            reason = "Bugungi kod vazifalari limiti tugadi."
+
+        async def report(text, final=True):
+            with self.db.connect() as conn:
+                reply_id = self.db.id()
+                conn.execute(
+                    "INSERT INTO messages VALUES (?,?,?,?,?)",
+                    (reply_id, job["project_id"], "developer", text[:30000], time.time()),
+                )
+                if route:
+                    publish(
+                        conn,
+                        self.db,
+                        "developer",
+                        route["chat_id"],
+                        route["message_id"],
+                        text[:3500],
+                        inbox_id=route["inbox_id"] if not final else None,
+                    )
+
+        async def work():
+            if reason:
+                await report(reason, final=False)
+                return
+            await report(
+                "Ishga kirishdim: repo’ni olaman, o‘zgartiraman va tekshiraman. Bir necha daqiqa.",
+                final=False,
+            )
+            key = self.cipher.decrypt(provider["encrypted_key"].encode()).decode()
+            await self.coder.run(
+                self.db, self.github, job["project_id"], prompt, key, report
+            )
+
+        task = asyncio.create_task(work())
+        self.coder.running.add(task)
+        task.add_done_callback(self.coder.running.discard)
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET status='done',updated_at=? WHERE id=? AND status='running'",
+                (time.time(), job["id"]),
+            )
+            self.db.job_step(conn, job["id"], "saved")
+            if job["source_kind"] == "task":
+                conn.execute(
+                    "UPDATE tasks SET status='review',updated_at=? WHERE id=?",
+                    (time.time(), job["reference_id"]),
+                )
+        return True
 
     async def host_evidence(self):
         try:

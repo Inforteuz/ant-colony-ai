@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .db import Database
 from . import code_change
+from .coder import Coder
 from .github import GitHub, GitHubError
 from .host_check import sample_host
 from .llm_runtime import TextRuntime
@@ -94,6 +95,7 @@ def create_app(
     llm_transport=None,
     telegram_transport=None,
     runner_transport=None,
+    agent_transport=None,
     github_transport=None,
 ):
     data = Path(data_dir or os.getenv("PIXEL_DATA_DIR", str(ROOT / "data")))
@@ -154,6 +156,7 @@ def create_app(
         runner=runner,
         github=github,
         host_sampler=sample_host if host_checks else None,
+        coder=Coder(os.getenv("PIXEL_AGENT_SOCKET", ""), agent_transport),
         deployment={
             "environment": os.getenv("APP_ENV", "development"),
             "public_url": settings.public_url,
