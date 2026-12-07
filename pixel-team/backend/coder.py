@@ -85,7 +85,7 @@ class Coder:
         await report(self.save(db, project, prompt, state))
 
     def save(self, db, project, prompt, state):
-        summary = (state.get("report") or "").strip()[:1500]
+        summary = (state.get("report") or "").strip()[:1500] or "Agent hisobot yozmadi."
         usage = f"({state.get('requests', 0)} so‘rov, {state.get('tokens', 0):,} token)"
         if state.get("status") != "done":
             return f"Agent vazifani tugata olmadi {usage}.\n{summary}".strip()
